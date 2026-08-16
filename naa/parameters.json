@@ -1,0 +1,12 @@
+{
+  "settings": {
+    "nshots": 1000,
+    "relaxation_time": 100000
+  },
+  "configs": {},
+  "native_gates": {
+    "single_qubit": {},
+    "coupler": {},
+    "two_qubit": {}
+  }
+}
