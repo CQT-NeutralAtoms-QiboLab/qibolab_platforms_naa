@@ -41,7 +41,7 @@ array. Column tones sit at 100/90/80 MHz, rows at 50/40/30 MHz.
 
 ## Dependency
 
-This platform requires the **`cqt-naa-qibolab` fork** (branch `eo/refactor_1`),
+This platform requires the **`cqt-naa-qibolab` fork** (branch `develop`),
 which provides the `ToneChannel` / `ToneConfig` core types and the LF-FEM
 tone/digital/acquisition support in the Quantum Machines driver. These are not yet
 in upstream `qibolab`, so the platform will not load against a stock `qibolab`
