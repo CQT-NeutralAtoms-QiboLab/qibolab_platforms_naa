@@ -47,6 +47,9 @@ tone/digital/acquisition support in the Quantum Machines driver. These are not y
 in upstream `qibolab`, so the platform will not load against a stock `qibolab`
 install.
 
+Install that fork with the **`qm` extra** (it pulls in the `qm-qua` SDK the driver
+needs — `qm-qua` is an optional dependency), e.g. `poetry install --extras qm`.
+
 ## Usage
 
 ```bash
