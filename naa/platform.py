@@ -29,11 +29,11 @@ LF_FEM2 = 2               # spare LF-FEM (declared; no channels routed to it yet
 DEVICE = f"{CON}/{LF_FEM1}"
 
 COL_PORT = "3"            # analog output: column AOD (all column tones summed here)
-ROW_PORT = "2"            # analog output: row AOD (all row tones summed here)
+ROW_PORT = "3"            # analog output: row AOD (all row tones summed here)
 TRIG_PORTS = ["3", "4"]   # digital outputs: TTL triggers (separate bank from analog)
 ACQUIRE_PORT = "2"        # analog input: readout
 
-N_TWEEZERS = 3            # tones per axis -> N_TWEEZERS x N_TWEEZERS trap grid
+N_TWEEZERS = 8             # tones per axis -> 8 col + 8 row = 16 tones total
 
 # Register the QM-specific config kind used in parameters.json. ``ToneConfig`` and
 # ``DigitalConfig`` are core built-ins (members of ``ChannelConfig``) and need no
@@ -76,3 +76,21 @@ def create() -> Platform:
 
     # Layer 2 deferred: no qubit model yet.
     return Platform.load(path=FOLDER, instruments=instruments, qubits={})
+
+if __name__ == "__main__":
+    from qibolab._core.sequence import PulseSequence
+
+    platform = create()
+    platform.connect()
+
+    # Sweep the col_selector_01 tone frequency across its 800 ns duration:
+    # 50_000 Hz/nsec * 800 nsec = 40 MHz sweep (100 MHz -> 140 MHz).
+    chirp_pulse = platform.parameters.pulses["col_selector_01"].model_copy(
+        update={"chirp": (50_000, "Hz/nsec")}
+    )
+
+    sequence = PulseSequence()
+    sequence.append(("col_selector_01", chirp_pulse))
+
+    results = platform.execute([sequence], nshots=200, relaxation_time=500_000)
+    platform.disconnect()
