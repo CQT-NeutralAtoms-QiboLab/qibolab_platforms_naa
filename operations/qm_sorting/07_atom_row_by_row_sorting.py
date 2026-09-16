@@ -306,7 +306,9 @@ def build_atom_sorting(
     raw_adc_acquisition,
     single_run,
     simulation,
-    elements,
+    col_element_names,
+    row_element_name,
+    detector_element_name,
     threshold,
 ):
     """Build and return the ``atom_sorting`` QUA program.
@@ -314,7 +316,18 @@ def build_atom_sorting(
     Every input is passed in explicitly (no hidden module-level defaults). The
     returned program's result streams (``data``, ``count``, ``raw_data``) are the
     raw program's own — the caller fetches them via ``job.result_handles``.
+
+    Element names are passed in so the program addresses whatever QUA elements the
+    caller declares (the platform's element keys, or the pack's own names when run
+    standalone):
+
+    :param col_element_names: python list of the column tone element names, index i
+        corresponding to tweezer i; length must be >= total_number_of_tweezers.
+    :param row_element_name: the row selector tone element name.
+    :param detector_element_name: the acquisition element name for the raw-ADC readout.
     """
+    # Elements to align each row: the row selector plus every column tone.
+    elements = [row_element_name, *col_element_names[:total_number_of_tweezers]]
     with program() as atom_sorting:
         # Variables that need resetting
         received_full_array = declare(bool, value=False)  # Flag indicating the end of occupation matrix readout
@@ -432,6 +445,8 @@ def build_atom_sorting(
                         frequency_qua,
                         row_frequencies_qua[current_row],
                         phase_qua,
+                        row_element_name,
+                        col_element_names,
                     )
                     # Convert the chirp pulse duration in clock cycles
                     assign(chirp_pulse_duration_qua, chirp_pulse_duration_qua >> 2)
@@ -441,19 +456,19 @@ def build_atom_sorting(
                     if maximum_chirp_rate is not None:
                         wait(200)
                     # ramp up power of occupied tweezers and row selector
-                    play("rampup", "row_AOD")
+                    play("rampup", row_element_name)
                     for element_index in range(total_number_of_tweezers):
                         play(
                             "rampup" * amp(amplitude_qua[element_index]),
-                            "col_AOD_{}".format(element_index + 1),
+                            col_element_names[element_index],
                         )
                     # chirp tweezers
-                    play("const", "row_AOD")
+                    play("const", row_element_name)
                     for element_index in range(total_number_of_tweezers):
                         if piecewise_chirp:
                             play(
                                 "const" * amp(amplitude_qua[element_index]),
-                                "col_AOD_{}".format(element_index + 1),
+                                col_element_names[element_index],
                                 chirp=(
                                     piecewise_chirp_rates_qua[element_index],
                                     "mHz/nsec",
@@ -463,7 +478,7 @@ def build_atom_sorting(
                             if maximum_chirp_rate is None:
                                 play(
                                     "const" * amp(amplitude_qua[element_index]),
-                                    "col_AOD_{}".format(element_index + 1),
+                                    col_element_names[element_index],
                                     chirp=(
                                         constant_chirp_rates_qua[element_index],
                                         "mHz/nsec",
@@ -472,7 +487,7 @@ def build_atom_sorting(
                             else:
                                 play(
                                     "const" * amp(amplitude_qua[element_index]),
-                                    "col_AOD_{}".format(element_index + 1),
+                                    col_element_names[element_index],
                                     duration=chirp_pulse_duration_qua,
                                     chirp=(
                                         constant_chirp_rates_qua[element_index],
@@ -480,15 +495,15 @@ def build_atom_sorting(
                                     ),
                                 )
                     # ramp down power of occupied tweezers
-                    play("rampdown", "row_AOD")
+                    play("rampdown", row_element_name)
                     for element_index in range(total_number_of_tweezers):
                         play(
                             "rampdown" * amp(amplitude_qua[element_index]),
-                            "col_AOD_{}".format(element_index + 1),
+                            col_element_names[element_index],
                         )
                     # Measure raw adc trace for spectrograms
                     if raw_adc_acquisition and not simulation:
-                        measure("readout", "detector", adc_stream=raw_adc)
+                        measure("readout", detector_element_name, adc_stream=raw_adc)
                 # Exit the infinite loop in case just a single sorting sequence is needed
                 if single_run:
                     assign(infinite_run, False)
@@ -579,9 +594,10 @@ if __name__ == "__main__":
     ]
     target_frequencies_1d = [j for sub in target_frequencies_full_python for j in sub]
 
-    # Get all relevant elements in a list for easy align
-    elements = list(config["elements"].keys())
-    elements = [e for e in elements if "AOD" in e]
+    # Element names for the standalone run: the pack's own QUA elements.
+    col_element_names = [f"col_AOD_{i + 1}" for i in range(total_number_of_tweezers)]
+    row_element_name = "row_AOD"
+    detector_element_name = "detector"
 
     # Build the sorting program from the explicitly-assembled inputs.
     atom_sorting = build_atom_sorting(
@@ -603,18 +619,20 @@ if __name__ == "__main__":
         raw_adc_acquisition=raw_adc_acquisition,
         single_run=single_run,
         simulation=simulation,
-        elements=elements,
+        col_element_names=col_element_names,
+        row_element_name=row_element_name,
+        detector_element_name=detector_element_name,
         threshold=threshold,
     )
 
     # --> Play single tweezer for frequency calibration
     with program() as freq_calibration:
-        update_frequency("row_AOD", _row_IFs[0])
-        update_frequency("col_AOD_1", _column_IFs[0])
+        update_frequency(row_element_name, _row_IFs[0])
+        update_frequency(col_element_names[0], _column_IFs[0])
         # Keep playing row selector and column selector at constant amplitude, tone at 0,0, freq
         with infinite_loop_():
-            play("const", "row_AOD")
-            play("const", "col_AOD_1")
+            play("const", row_element_name)
+            play("const", col_element_names[0])
 
     #####################################
     #  Open Communication with the QOP  #

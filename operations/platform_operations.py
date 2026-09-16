@@ -46,7 +46,7 @@ def _load_qm_sorting():
     return cfg, builder
 
 
-def build_sorting_program(cfg, builder, *, seed=None):
+def build_qm_sorting_program(cfg, builder, *, seed=None):
     """Assemble the explicit inputs and build the ``atom_sorting`` QUA program.
 
     Mirrors the standalone-run assembly in ``qm_sorting/07`` (its ``__main__``):
@@ -94,7 +94,11 @@ def build_sorting_program(cfg, builder, *, seed=None):
     ]
     target_frequencies_1d = [j for sub in target_frequencies_full_python for j in sub]
 
-    elements = [e for e in cfg.config["elements"].keys() if "AOD" in e]
+    # Transient phase: address the pack's own QUA element names (the program runs
+    # against the pack config). Step 4 switches these to the platform element keys.
+    col_element_names = [f"col_AOD_{i + 1}" for i in range(total_number_of_tweezers)]
+    row_element_name = "row_AOD"
+    detector_element_name = "detector"
 
     program = builder.build_atom_sorting(
         atom_location_list_1d=atom_location_list_1d,
@@ -115,7 +119,9 @@ def build_sorting_program(cfg, builder, *, seed=None):
         raw_adc_acquisition=raw_adc_acquisition,
         single_run=single_run,
         simulation=simulation,
-        elements=elements,
+        col_element_names=col_element_names,
+        row_element_name=row_element_name,
+        detector_element_name=detector_element_name,
         threshold=cfg.threshold,
     )
     context = {
@@ -156,7 +162,7 @@ def rearrange_atoms(platform, *, seed=None, config=None):
         platform = create_platform(platform)
 
     cfg, builder = _load_qm_sorting()
-    program, _context = build_sorting_program(cfg, builder, seed=seed)
+    program, _context = build_qm_sorting_program(cfg, builder, seed=seed)
 
     controller = _get_qm_controller(platform)
     raw_config = cfg.config if config is None else config

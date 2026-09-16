@@ -468,7 +468,14 @@ def calculate_piecewise_chirp_rates(nb_of_tweezers_python, detunings, pulse_dura
 #     return chirp_rates
 
 
-def set_tweezers_frequencies_and_phases(nb_of_tweezers_python, current_frequencies, row_frequency, tweezer_phases):
+def set_tweezers_frequencies_and_phases(
+    nb_of_tweezers_python,
+    current_frequencies,
+    row_frequency,
+    tweezer_phases,
+    row_element_name,
+    col_element_names,
+):
     """
     This macro sets the previously calculated frequencies and phases to the corresponding tweezers.
 
@@ -476,15 +483,18 @@ def set_tweezers_frequencies_and_phases(nb_of_tweezers_python, current_frequenci
     :param current_frequencies: A 1D QUA vector for the frequencies of the atoms in the current row.
     :param row_frequency: A QUA variable for the frequency of the current row in Hz (int)
     :param tweezer_phases: A 1D QUA vector for the phases of the tweezers for the current row.
+    :param row_element_name: The QUA element name of the row selector tone.
+    :param col_element_names: A python list of the QUA element names of the column tones
+        (index i corresponds to tweezer i). Length must be >= nb_of_tweezers_python.
 
     :return: None
     """
     # set the phases and frequencies of the tweezers
-    update_frequency("row_AOD", row_frequency)
+    update_frequency(row_element_name, row_frequency)
     for index in range(nb_of_tweezers_python):
-        reset_frame(f"col_AOD_{index + 1}")
-        frame_rotation_2pi(tweezer_phases[index], "col_AOD_{}".format(index + 1))
-        update_frequency("col_AOD_{}".format(index + 1), current_frequencies[index])
+        reset_frame(col_element_names[index])
+        frame_rotation_2pi(tweezer_phases[index], col_element_names[index])
+        update_frequency(col_element_names[index], current_frequencies[index])
     wait(4)
 
 
