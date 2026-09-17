@@ -12,6 +12,7 @@ Layer 2 (site -> qubit) is intentionally deferred: ``qubits={}``. There is no
 qubit model yet — tones simply move atoms.
 """
 
+import importlib.util
 import pathlib
 
 from qibolab import ConfigKinds
@@ -21,6 +22,16 @@ from qibolab._core.instruments.qm.components import QmAcquisitionConfig
 from qibolab._core.platform import Platform
 
 FOLDER = pathlib.Path(__file__).parent
+
+
+def _load_platform_operations():
+    """Load ``operations/platform_operations.py`` by path (it is not a package)."""
+    spec = importlib.util.spec_from_file_location(
+        "naa_platform_operations", FOLDER.parent / "operations" / "platform_operations.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 # --- Hardware addressing (OPX1000 convention: "{controller}/{fem}") -----------
 CON = "con1"
@@ -77,4 +88,15 @@ def create() -> Platform:
     }
 
     # Layer 2 deferred: no qubit model yet.
-    return Platform.load(path=FOLDER, instruments=instruments, qubits={})
+    platform = Platform.load(path=FOLDER, instruments=instruments, qubits={})
+
+    # Build the platform-owned superset config once, at build time, and hand it to
+    # the controller as the single source of truth for the layout. Both execute() and
+    # execute_raw_qua() then run against a config that contains it. This makes the
+    # platform build depend on the sorting pack (operations/qm_sorting).
+    ops = _load_platform_operations()
+    pack_cfg, _ = ops._load_qm_sorting()
+    instruments[CON].superset_config = ops.merge_qm_sorting_config(
+        ops.build_platform_config(platform), pack_cfg.config
+    )
+    return platform
