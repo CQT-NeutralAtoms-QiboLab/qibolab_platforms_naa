@@ -88,23 +88,23 @@ def build_qm_sorting_program(
 
     # Centered target pattern.
     n_border = (nb_of_cols - total_number_of_tweezers) // 2
-    atom_target_list = np.ones((nb_of_rows, nb_of_cols), dtype=int)
-    atom_target_list[:n_border, :] = 0
-    atom_target_list[-n_border:, :] = 0
-    atom_target_list[:, :n_border] = 0
-    atom_target_list[:, -n_border:] = 0
+    atom_target_occupation = np.ones((nb_of_rows, nb_of_cols), dtype=int)
+    atom_target_occupation[:n_border, :] = 0
+    atom_target_occupation[-n_border:, :] = 0
+    atom_target_occupation[:, :n_border] = 0
+    atom_target_occupation[:, -n_border:] = 0
 
     # Random initial occupation (optionally seeded for reproducibility).
     if seed is not None:
         np.random.seed(seed)
-    atom_location_list = [
+    atom_initial_occupation = [
         list(map(int, np.random.choice([0, 1], size=nb_of_cols, p=[0.4, 0.6]))) for _ in range(nb_of_rows)
     ]
-    atom_location_list_1d = [j for sub in atom_location_list for j in sub]
+    atom_location_list_1d = [j for sub in atom_initial_occupation for j in sub]
 
-    atom_target_1d_python = [j for sub in atom_target_list for j in sub]
+    atom_target_1d_python = [j for sub in atom_target_occupation for j in sub]
     target_frequencies_full_python = [
-        [int(_column_IFs[i]) if atom_target_list[j][i] else 0 for i in range(len(atom_target_list[0]))]
+        [int(_column_IFs[i]) if atom_target_occupation[j][i] else 0 for i in range(len(atom_target_occupation[0]))]
         for j in range(nb_of_rows)
     ]
     target_frequencies_1d = [j for sub in target_frequencies_full_python for j in sub]
@@ -140,8 +140,8 @@ def build_qm_sorting_program(
         threshold=cfg.threshold,
     )
     context = {
-        "atom_location_list": atom_location_list,
-        "atom_target_list": atom_target_list,
+        "atom_initial_occupation": atom_initial_occupation,
+        "atom_target_occupation": atom_target_occupation,
         "target_frequencies_full_python": target_frequencies_full_python,
     }
     return program, context
@@ -256,11 +256,14 @@ def rearrange_atoms(platform, *, seed=None, config=None):
         connect -> ... -> disconnect sequence). May also be a platform name, in
         which case it is loaded (but still must be connected by the caller).
     :param seed: optional seed for the random initial occupation.
-    :param config: QUA config to run against. When ``None`` the platform's
-        ``superset_config`` is built (:func:`build_platform_config` +
-        :func:`merge_qm_sorting_config`) and used; pass an explicit config to run
-        against a specific one instead.
-    :returns: the running ``QmJob`` (result streams: ``data``/``count``/``raw_data``).
+    :param config: QUA config to run against. When ``None`` the controller's held
+        ``superset_config`` (built once at platform build) is used; pass an explicit
+        config to run against a specific one instead (e.g. a previous command's
+        ``controller.last_config``).
+    :returns: ``(job, context)`` where ``job`` is the running ``QmJob`` (result
+        streams ``data``/``count``/``raw_data``) and ``context`` holds the Python-side
+        arrays for post-processing (``atom_initial_occupation``,
+        ``atom_target_occupation``, ``target_frequencies_full_python``).
     """
     if isinstance(platform, str):
         platform = create_platform(platform)
@@ -271,7 +274,7 @@ def rearrange_atoms(platform, *, seed=None, config=None):
     )
 
     cfg, builder = _load_qm_sorting()
-    program, _context = build_qm_sorting_program(
+    program, context = build_qm_sorting_program(
         cfg,
         builder,
         col_element_names=col_element_names,
@@ -280,6 +283,7 @@ def rearrange_atoms(platform, *, seed=None, config=None):
         seed=seed,
     )
 
-    if config is None:
-        config = merge_qm_sorting_config(build_platform_config(platform), cfg.config)
-    return controller.execute_raw_qua(program, config)
+    # config=None -> the seam uses the controller's held superset_config (set at
+    # platform build), the single source of truth for the layout.
+    job = controller.execute_raw_qua(program, config)
+    return job, context

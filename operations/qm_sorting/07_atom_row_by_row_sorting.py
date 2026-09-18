@@ -30,9 +30,9 @@ def save_atom_sorting_plot_data(
     *,
     column_IFs,
     column_spacing,
-    atom_location_list,
-    atom_target_list,
-    atom_final_list,
+    atom_initial_occupation,
+    atom_target_occupation,
+    atom_final_occupation,
     target_frequencies_full_python,
     nb_of_rows,
     nb_of_cols,
@@ -43,9 +43,9 @@ def save_atom_sorting_plot_data(
         raw_data=np.asarray(raw, dtype=object),
         column_IFs=np.asarray(column_IFs),
         column_spacing=np.asarray(column_spacing),
-        atom_location_list=np.asarray(atom_location_list),
-        atom_target_list=np.asarray(atom_target_list),
-        atom_final_list=np.asarray(atom_final_list),
+        atom_initial_occupation=np.asarray(atom_initial_occupation),
+        atom_target_occupation=np.asarray(atom_target_occupation),
+        atom_final_occupation=np.asarray(atom_final_occupation),
         target_frequencies_full_python=np.asarray(target_frequencies_full_python),
         nb_of_rows=np.int32(nb_of_rows),
         nb_of_cols=np.int32(nb_of_cols),
@@ -58,7 +58,6 @@ def save_atom_sorting_plot_data(
     )
     print(f"Saved plot data to {path}")
 
-
 _OCCUPATION_MATRIX_CMAP = ListedColormap(["red", "black", "white", "cyan"])  # -1, 0, 1, 2
 _OCCUPATION_MATRIX_NORM = BoundaryNorm([-1.5, -0.5, 0.5, 1.5, 2.5], _OCCUPATION_MATRIX_CMAP.N)
 OCCUPATION_MATRIX_KINDS = ("initial", "target", "current")
@@ -67,18 +66,18 @@ OCCUPATION_MATRIX_KINDS = ("initial", "target", "current")
 def atom_occupation_matrix(
     kind,
     *,
-    atom_location_list,
-    atom_target_list,
-    atom_final_list,
+    atom_initial_occupation,
+    atom_target_occupation,
+    atom_final_occupation,
 ):
     """Return the 2D occupation matrix for kind: 'initial', 'target', or 'current'."""
     kind = kind.lower()
     if kind == "initial":
-        return np.asarray(atom_location_list)
+        return np.asarray(atom_initial_occupation)
     if kind == "target":
-        return np.asarray(atom_target_list)
+        return np.asarray(atom_target_occupation)
     if kind == "current":
-        return 2 * np.asarray(atom_final_list) - np.asarray(atom_target_list)
+        return 2 * np.asarray(atom_final_occupation) - np.asarray(atom_target_occupation)
     raise ValueError(f"kind must be one of {OCCUPATION_MATRIX_KINDS!r}, got {kind!r}")
 
 
@@ -123,7 +122,7 @@ def plot_atom_sorting_spectrogram_row(
     *,
     column_IFs,
     column_spacing,
-    atom_location_list,
+    atom_initial_occupation,
     target_frequencies_full_python,
     ax=None,
     fs=14,
@@ -146,7 +145,7 @@ def plot_atom_sorting_spectrogram_row(
         mode=specgram_mode,
     )
 
-    for atom_loc in np.nonzero(atom_location_list[row_index])[0]:
+    for atom_loc in np.nonzero(atom_initial_occupation[row_index])[0]:
         atom_freq = column_IFs[atom_loc]
         ax.scatter(time[3], atom_freq, s=100, color="g")
 
@@ -171,7 +170,7 @@ def plot_atom_sorting_spectrograms(
     *,
     column_IFs,
     column_spacing,
-    atom_location_list,
+    atom_initial_occupation,
     target_frequencies_full_python,
     nb_of_rows,
     axes=None,
@@ -196,7 +195,7 @@ def plot_atom_sorting_spectrograms(
             raw,
             column_IFs=column_IFs,
             column_spacing=column_spacing,
-            atom_location_list=atom_location_list,
+            atom_initial_occupation=atom_initial_occupation,
             target_frequencies_full_python=target_frequencies_full_python,
             ax=ax,
             fs=fs,
@@ -213,9 +212,9 @@ def plot_atom_sorting_results(
     *,
     column_IFs,
     column_spacing,
-    atom_location_list,
-    atom_target_list,
-    atom_final_list,
+    atom_initial_occupation,
+    atom_target_occupation,
+    atom_final_occupation,
     target_frequencies_full_python,
     nb_of_rows,
     nb_of_cols,
@@ -229,9 +228,9 @@ def plot_atom_sorting_results(
     """One figure: occupation matrices on reserved axes, then spectrograms on the rest."""
     fig, spectrogram_axes, occupation_axes = create_atom_sorting_axes(nb_of_rows, subplot_ncols=subplot_ncols)
     occ = dict(
-        atom_location_list=atom_location_list,
-        atom_target_list=atom_target_list,
-        atom_final_list=atom_final_list,
+        atom_initial_occupation=atom_initial_occupation,
+        atom_target_occupation=atom_target_occupation,
+        atom_final_occupation=atom_final_occupation,
     )
     for ax, kind in zip(occupation_axes, OCCUPATION_MATRIX_KINDS):
         plot_atom_occupation_matrix(
@@ -244,7 +243,7 @@ def plot_atom_sorting_results(
         raw,
         column_IFs=column_IFs,
         column_spacing=column_spacing,
-        atom_location_list=atom_location_list,
+        atom_initial_occupation=atom_initial_occupation,
         target_frequencies_full_python=target_frequencies_full_python,
         nb_of_rows=nb_of_rows,
         axes=spectrogram_axes,
@@ -266,9 +265,9 @@ def load_atom_sorting_plot_data(path):
         "raw": data["raw_data"],
         "column_IFs": data["column_IFs"],
         "column_spacing": float(data["column_spacing"]),
-        "atom_location_list": data["atom_location_list"],
-        "atom_target_list": data["atom_target_list"],
-        "atom_final_list": data["atom_final_list"],
+        "atom_initial_occupation": data["atom_initial_occupation"],
+        "atom_target_occupation": data["atom_target_occupation"],
+        "atom_final_occupation": data["atom_final_occupation"],
         "target_frequencies_full_python": data["target_frequencies_full_python"],
         "nb_of_rows": int(data["nb_of_rows"]),
         "nb_of_cols": int(data["nb_of_cols"]),
@@ -279,6 +278,34 @@ def load_atom_sorting_plot_data(path):
         "specgram_noverlap": int(data["specgram_noverlap"]),
         "specgram_mode": str(data["specgram_mode"]),
     }
+
+
+def reconstruct_final_occupation(data, count, atom_initial_occupation, nb_of_cols):
+    """Reconstruct the final occupation grid from a run's move streams.
+
+    :param data: the ``data`` result stream, a flat array of (from_index, to_index)
+        pairs, one pair per moved atom, concatenated row by row.
+    :param count: the ``count`` result stream, the number of atoms moved per row.
+    :param atom_initial_occupation: the initial occupation grid (2D, rows x cols, 0/1).
+    :param nb_of_cols: number of columns.
+    :returns: ``atom_final_occupation``, a 2D list (rows x cols) of 0/1 giving which
+        sites hold an atom after sorting (moved atoms at their targets, plus atoms
+        that were never moved).
+    """
+    data = np.asarray(data)
+    atom_final_occupation = []
+    cur_idx = 0
+    for i, tot_atom_moved in enumerate(count):
+        row_assign = data[cur_idx : cur_idx + tot_atom_moved * 2]
+        initial_atom_row_idx = row_assign.reshape((-1, 2))[:, 0]
+        final_atom_row_idx = row_assign.reshape((-1, 2))[:, 1]
+        unmoved_atom_row_idx = set(np.nonzero(atom_initial_occupation[i])[0]) - set(initial_atom_row_idx)
+        final_atom_row_idx = np.concatenate([final_atom_row_idx, list(unmoved_atom_row_idx)], None).astype(int)
+        final_atom_row_loc = np.zeros(nb_of_cols, dtype=int)
+        final_atom_row_loc[final_atom_row_idx] = 1
+        atom_final_occupation.append(list(final_atom_row_loc))
+        cur_idx += tot_atom_moved * 2
+    return atom_final_occupation
 
 
 ###############
@@ -318,8 +345,8 @@ def build_atom_sorting(
     raw program's own — the caller fetches them via ``job.result_handles``.
 
     Element names are passed in so the program addresses whatever QUA elements the
-    caller declares (the platform's element keys, or the pack's own names when run
-    standalone):
+    caller declares (the platform's element keys, or the pack's (sorting+macros+config)
+     own names when run standalone):
 
     :param col_element_names: python list of the column tone element names, index i
         corresponding to tweezer i; length must be >= total_number_of_tweezers.
@@ -556,11 +583,11 @@ if __name__ == "__main__":
     # Centered pattern
     n_border = (nb_of_cols - total_number_of_tweezers) // 2
     # n_border = nb_of_cols // 4
-    atom_target_list = np.ones((nb_of_rows, nb_of_cols), dtype=int)
-    atom_target_list[:n_border, :] = 0  # top border
-    atom_target_list[-n_border:, :] = 0  # bottom border
-    atom_target_list[:, :n_border] = 0  # left border
-    atom_target_list[:, -n_border:] = 0  # right border
+    atom_target_occupation = np.ones((nb_of_rows, nb_of_cols), dtype=int)
+    atom_target_occupation[:n_border, :] = 0  # top border
+    atom_target_occupation[-n_border:, :] = 0  # bottom border
+    atom_target_occupation[:, :n_border] = 0  # left border
+    atom_target_occupation[:, -n_border:] = 0  # right border
 
     # Configuration end
     #####################################################################
@@ -572,24 +599,24 @@ if __name__ == "__main__":
         raise NotImplementedError("Dynamic pulse duration with piecewise chirps is not implemented.")
     if not analog_occupation_matrix:
         # Initial occupation matrix in 2D
-        atom_location_list = [
+        atom_initial_occupation = [
             list(map(int, np.random.choice([0, 1], size=nb_of_cols, p=[0.4, 0.6]))) for i in range(nb_of_rows)
         ]
     else:
         raise NotImplementedError("Analog occupation matrix reading is not implemented.")
     # Initial occupation matrix in 1D
-    atom_location_list_1d = [j for sub in atom_location_list for j in sub]
+    atom_location_list_1d = [j for sub in atom_initial_occupation for j in sub]
 
     print("Initial occupation matrix:")
-    print_2d(atom_location_list)
+    print_2d(atom_initial_occupation)
     print("Atom target matrix:")
-    print_2d(atom_target_list)
+    print_2d(atom_target_occupation)
 
     # Target occupation matrix in 1D
-    atom_target_1d_python = [j for sub in atom_target_list for j in sub]
+    atom_target_1d_python = [j for sub in atom_target_occupation for j in sub]
     # Target column frequencies in 1D and of size sum of 1s in target
     target_frequencies_full_python = [
-        [int(_column_IFs[i]) if atom_target_list[j][i] else 0 for i in range(len(atom_target_list[0]))]
+        [int(_column_IFs[i]) if atom_target_occupation[j][i] else 0 for i in range(len(atom_target_occupation[0]))]
         for j in range(nb_of_rows)
     ]
     target_frequencies_1d = [j for sub in target_frequencies_full_python for j in sub]
@@ -650,26 +677,14 @@ if __name__ == "__main__":
         res = job.result_handles
         res.wait_for_all_values()
 
-        # Print atom displacement fo reach row: each pair is current --> target
-        row_count = 0
+        # Fetch the move streams and reconstruct the final occupation.
         assign = res.get("data").fetch_all()["value"]
-
-        # Get the final atom locations
         tot_atom_moved_list = res.get("count").fetch_all()["value"]
-        atom_final_list = []
-        cur_idx = 0
         for i, tot_atom_moved in enumerate(tot_atom_moved_list):
-            # Check row by row and obtain the moved and unmoved atom locations
             print(f"Row {i + 1} - Total atoms moved: {tot_atom_moved}")
-            row_assign = assign[cur_idx : cur_idx + tot_atom_moved * 2]
-            initial_atom_row_idx = row_assign.reshape((-1, 2))[:, 0]
-            final_atom_row_idx = row_assign.reshape((-1, 2))[:, 1]
-            unmoved_atom_row_idx = set(np.nonzero(atom_location_list[i])[0]) - set(initial_atom_row_idx)
-            final_atom_row_idx = np.concatenate([final_atom_row_idx, list(unmoved_atom_row_idx)], None).astype(int)
-            final_atom_row_loc = np.zeros(nb_of_cols, dtype=int)
-            final_atom_row_loc[final_atom_row_idx] = 1
-            atom_final_list.append(list(final_atom_row_loc))
-            cur_idx += tot_atom_moved * 2
+        atom_final_occupation = reconstruct_final_occupation(
+            assign, tot_atom_moved_list, atom_initial_occupation, nb_of_cols
+        )
 
         if raw_adc_acquisition:
             raw = res.get("raw_data").fetch_all()["value"]
@@ -678,9 +693,9 @@ if __name__ == "__main__":
                 raw,
                 column_IFs=_column_IFs,
                 column_spacing=column_spacing,
-                atom_location_list=atom_location_list,
-                atom_target_list=atom_target_list,
-                atom_final_list=atom_final_list,
+                atom_initial_occupation=atom_initial_occupation,
+                atom_target_occupation=atom_target_occupation,
+                atom_final_occupation=atom_final_occupation,
                 target_frequencies_full_python=target_frequencies_full_python,
                 nb_of_rows=nb_of_rows,
                 nb_of_cols=nb_of_cols,
@@ -689,9 +704,9 @@ if __name__ == "__main__":
                 raw,
                 column_IFs=_column_IFs,
                 column_spacing=column_spacing,
-                atom_location_list=atom_location_list,
-                atom_target_list=atom_target_list,
-                atom_final_list=atom_final_list,
+                atom_initial_occupation=atom_initial_occupation,
+                atom_target_occupation=atom_target_occupation,
+                atom_final_occupation=atom_final_occupation,
                 target_frequencies_full_python=target_frequencies_full_python,
                 nb_of_rows=nb_of_rows,
                 nb_of_cols=nb_of_cols,
@@ -717,7 +732,7 @@ if __name__ == "__main__":
     # plot_kwargs = load_atom_sorting_plot_data(ATOM_SORTING_PLOT_DATA_FILE)
     # raw = plot_kwargs.pop("raw")
     # fig, spec_axes, occ_axes = create_atom_sorting_axes(plot_kwargs["nb_of_rows"], plot_kwargs["subplot_ncols"])
-    # occ = {k: plot_kwargs[k] for k in ("atom_location_list", "atom_target_list", "atom_final_list")}
+    # occ = {k: plot_kwargs[k] for k in ("atom_initial_occupation", "atom_target_occupation", "atom_final_occupation")}
     # for ax, kind in zip(occ_axes, OCCUPATION_MATRIX_KINDS):
     #     plot_atom_occupation_matrix(atom_occupation_matrix(kind, **occ), ax=ax, title=kind.capitalize())
     # plot_atom_sorting_spectrograms(raw, axes=spec_axes, fig=fig, **plot_kwargs)
