@@ -29,7 +29,7 @@ LF_FEM2 = 2               # spare LF-FEM (declared; no channels routed to it yet
 DEVICE = f"{CON}/{LF_FEM1}"
 
 COL_PORT = "3"            # analog output: column AOD (all column tones summed here)
-ROW_PORT = "3"            # analog output: row AOD (all row tones summed here)
+ROW_PORT = "4"            # analog output: row AOD (all row tones summed here)
 TRIG_PORTS = ["3", "4"]   # digital outputs: TTL triggers (separate bank from analog)
 ACQUIRE_PORT = "2"        # analog input: readout
 
@@ -68,7 +68,7 @@ def create() -> Platform:
 
     instruments = {
         CON: QmController(
-            address="192.168.88.247:80",
+            address="192.168.88.244:80",
             fems={f"{CON}/{LF_FEM1}": "LF", f"{CON}/{LF_FEM2}": "LF"},
             channels=channels,
         )
