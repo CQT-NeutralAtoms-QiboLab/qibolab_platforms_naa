@@ -35,7 +35,7 @@ def _load_platform_operations():
 
 # --- Hardware addressing (OPX1000 convention: "{controller}/{fem}") -----------
 CON = "con1"
-LF_FEM1 = 1               # LF-FEM carrying col/row AOD tones, triggers, readout
+LF_FEM1 = 1               # LF-FEM carrying col/row AOD tones, triggers
 LF_FEM2 = 2               # spare LF-FEM (declared; no channels routed to it yet)
 DEVICE = f"{CON}/{LF_FEM1}"
 
@@ -81,7 +81,7 @@ def create() -> Platform:
 
     instruments = {
         CON: QmController(
-            address="192.168.88.247:80",
+            address="192.168.88.242:80",
             fems={f"{CON}/{LF_FEM1}": "LF", f"{CON}/{LF_FEM2}": "LF"},
             channels=channels,
         )

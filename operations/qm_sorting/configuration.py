@@ -16,9 +16,9 @@ u = unit(coerce_to_integer=True)
 
 
 # Slot numbers for FEMs
-LF_ROW = {4: 1}
-LF_COL = {4: 2}
-LF_TRIG = {4: [1, 8]}
+LF_ROW = {4: 1}         # means: “for FEM slot 4, the row output is on port 1.”
+LF_COL = {4: 2}         # means: “for FEM slot 4, the column output is on port 2.”
+LF_TRIG = {4: [1, 8]}   # means: “for FEM slot 4, the trigger outputs are on ports 1 and 8.”
 
 # Readout
 LF_RO = (4, 2)
