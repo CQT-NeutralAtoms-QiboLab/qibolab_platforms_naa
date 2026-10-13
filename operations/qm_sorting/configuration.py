@@ -15,7 +15,12 @@ pio.renderers.default = "browser"
 u = unit(coerce_to_integer=True)
 
 
-# Slot numbers for FEMs
+# Slot numbers for FEMs.
+# NOTE: these LF_* layout values are DEFAULTS for standalone pack runs. When the pack
+# is driven through the qibolab platform, ``sync_cfg_from_platform`` (in
+# operations/platform_operations.py) overwrites them from the platform's declared
+# channels and then calls ``build_config()`` to regenerate ``config``. The platform
+# is the single source of truth for the hardware layout.
 LF_ROW = {4: 1}         # means: “for FEM slot 4, the row output is on port 1.”
 LF_COL = {4: 2}         # means: “for FEM slot 4, the column output is on port 2.”
 LF_TRIG = {4: [1, 8]}   # means: “for FEM slot 4, the trigger outputs are on ports 1 and 8.”
@@ -80,7 +85,7 @@ column_spacing = column_IFs[1] - column_IFs[0]
 row_min_IF = 100e6
 row_spacing = 20e6
 row_IFs = np.array([row_min_IF + i * row_spacing for i in range(nb_of_rows)])
-phases_list = np.random.uniform(0, 1, size=total_number_of_tweezers)
+# phases_list is (re)built inside build_config() from total_number_of_tweezers.
 # phases_list = np.zeros(total_number_of_tweezers)
 # duration of AOD constant pulse
 aod_const_len = 1 * u.ms
@@ -110,11 +115,10 @@ threshold = -0.2290
 shareable = False
 
 #################
-# Configuration #
+# Helpers       #
 #################
 
-############################
-# Define controller config
+# Port template reused for every LF analog output.
 _port_cfg = {
     "offset": 0.0,
     "sampling_rate": 1e9,
@@ -130,44 +134,6 @@ def _lf_analog_outputs(ports):
     return {p: dict(_port_cfg) for p in ports}
 
 
-row_fem = {
-    slot: {
-        "type": "LF",
-        "analog_outputs": _lf_analog_outputs(ports),
-    }
-    for slot, ports in LF_ROW.items()
-}
-col_fem = {
-    slot: {
-        "type": "LF",
-        "analog_outputs": _lf_analog_outputs(ports),
-    }
-    for slot, ports in LF_COL.items()
-}
-trig_fem = {
-    slot: {
-        "type": "LF",
-        "digital_outputs": {
-            p: {
-                "shareable": shareable,
-            }
-            for p in ports
-        },
-    }
-    for slot, ports in LF_TRIG.items()
-}
-readout_fem = {}
-for slot, port in [LF_RO, LF_LOOPBACK[1]]:
-    readout_fem.setdefault(slot, {"type": "LF", "analog_inputs": {}})
-    readout_fem[slot]["analog_inputs"][port] = {
-        "offset": 0.0,
-        "sampling_rate": 1e9,
-        "shareable": shareable,
-    }
-slot, port = LF_LOOPBACK[0]
-readout_fem[slot]["analog_outputs"] = _lf_analog_outputs(port)
-
-
 def _merge_fem(*args):
     merged = {"type": "LF", "analog_outputs": {}, "analog_inputs": {}, "digital_outputs": {}}
     for fem in args:
@@ -176,21 +142,6 @@ def _merge_fem(*args):
         for key in ["analog_outputs", "analog_inputs", "digital_outputs"]:
             merged[key] |= fem.get(key, {})
     return merged
-
-
-fems = {}
-for slot in row_fem.keys() | col_fem.keys() | trig_fem.keys() | readout_fem.keys():
-    r, c, t, ro = row_fem.get(slot), col_fem.get(slot), trig_fem.get(slot), readout_fem.get(slot)
-    fems[slot] = _merge_fem(r, c, t, ro)
-
-controller_config = {
-    "controllers": {
-        "con1": {
-            "type": "opx1000",
-            "fems": fems,
-        }
-    }
-}
 
 
 def _aod_elem(slot, port, ops, IF=200.0 * u.MHz, core=None):
@@ -202,81 +153,6 @@ def _aod_elem(slot, port, ops, IF=200.0 * u.MHz, core=None):
     if core:
         elem["core"] = core
     return elem
-
-
-#########################
-# Define logical config
-
-# Elements
-row_elems = {}
-for slot, port in LF_ROW.items():
-    core = "row_AOD"
-    row_elems |= {
-        core: _aod_elem(
-            slot,
-            port,
-            {
-                "rampup": "row_rampup_pulse",
-                "rampdown": "row_rampdown_pulse",
-            },
-            core=core,
-        ),
-    }
-
-col_elems = {}
-for i, (slot, port) in enumerate(LF_COL.items()):
-    for j in range(MAX_NUMBER_OF_TWEEZERS_PER_FEM):
-        tweezer_index = i * MAX_NUMBER_OF_TWEEZERS_PER_FEM + j
-        IF = column_IFs[tweezer_index]
-        core = f"col_AOD_{tweezer_index + 1}"
-        col_elems |= {
-            core: _aod_elem(
-                slot,
-                port,
-                {
-                    "rampup": "col_rampup_pulse",
-                    "rampdown": "col_rampdown_pulse",
-                },
-                IF=IF,
-                core=core,
-            ),
-        }
-
-trig_elems = {}
-for slot, ports in LF_TRIG.items():
-    for i, port in enumerate(ports):
-        trig_elems |= {
-            f"trig_{i + 1}": {
-                "digitalInputs": {
-                    "trig": {
-                        "port": ("con1", slot, port),
-                        "delay": 0,
-                        "buffer": 0,
-                    }
-                },
-                "operations": {"trig": "trig_pulse"},
-            }
-        }
-
-readout_elem = {
-    "detector": {
-        "singleInput": {"port": ("con1", LF_LOOPBACK[0][0], LF_LOOPBACK[0][1])},
-        # same as loopback since it is already defined as an analog input in the readout_fem
-        "intermediate_frequency": 0,
-        "operations": {"readout": "readout_zero_pulse"},
-        "outputs": {"out1": ("con1", LF_RO[0], LF_RO[1])},
-        "time_of_flight": 28,
-        "smearing": 0,
-    },
-    "loopback": {
-        "singleInput": {"port": ("con1", LF_LOOPBACK[0][0], LF_LOOPBACK[0][1])},
-        "intermediate_frequency": 0,
-        "operations": {"readout": "readout_zero_pulse"},
-        "outputs": {"out1": ("con1", LF_LOOPBACK[1][0], LF_LOOPBACK[1][1])},
-        "time_of_flight": 28,
-        "smearing": 0,
-    },
-}
 
 
 # Waveforms
@@ -297,104 +173,296 @@ def blackman(t, v_start, v_end):
     return black
 
 
-logical_config = {
-    "elements": {
-        **row_elems,
-        **col_elems,
-        **trig_elems,
-        **readout_elem,
-    },
-    "pulses": {
-        "const_pulse": {"operation": "control", "length": aod_const_len, "waveforms": {"single": "const_wf"}},
-        # large-scale atom transport arbitrary waveform pulses
-        "row_rampup_pulse": {
-            "operation": "control",
-            "length": rampup_length,
-            "waveforms": {"single": "row_rampup_wf"},
+#############################
+# Per-tone column interface #
+#############################
+# ``column_tones`` is the single list that drives how the column AODs are built: one
+# entry per tweezer tone, ``(slot, port, core, IF)``. ``build_config`` iterates this
+# list (instead of a nested ``LF_COL x MAX`` loop), so the columns can live on one FEM
+# or be spread over several, evenly or not, purely by what the list says. The default
+# below reproduces the historical nested-loop layout exactly; ``sync_cfg_from_platform``
+# replaces it with the platform's declared placement.
+def _default_column_tones():
+    tones = []
+    for i, (slot, port) in enumerate(LF_COL.items()):
+        for j in range(MAX_NUMBER_OF_TWEEZERS_PER_FEM):
+            tweezer_index = i * MAX_NUMBER_OF_TWEEZERS_PER_FEM + j
+            tones.append((slot, port, f"col_AOD_{tweezer_index + 1}", column_IFs[tweezer_index]))
+    return tones
+
+
+column_tones = _default_column_tones()
+
+
+#################
+# Configuration #
+#################
+def build_config():
+    """Build ``config`` from the CURRENT module globals.
+
+    Re-runnable builder for the pack's QUA config. Called once at import to produce
+    the default (standalone) config, and again by ``sync_cfg_from_platform`` after it
+    has overwritten the layout globals, so ``config`` always matches the current
+    globals. The column AODs are generated by iterating ``column_tones`` (one entry
+    per tweezer), which is what lets any FEM/port split flow through from the platform.
+
+    Platform-driven here (set by ``sync_cfg_from_platform`` from the platform's
+    channels, NOT by this file): hardware **placement + counts** — ``column_tones``,
+    ``total_number_of_tweezers``, and the ``LF_ROW``/``LF_COL``/``LF_TRIG``/``LF_RO``/
+    ``LF_LOOPBACK`` layout.
+
+    Still "Experiment Specs" — owned by THIS file, NOT the platform (to be revisited
+    in a later pass that decides where they belong):
+    - Lattice geometry: ``nb_of_rows``, ``nb_of_cols``, ``total_sites``.
+    - Column frequency grid: ``column_IFs``, ``column_spacing``.
+    - Row frequency schedule: ``row_min_IF``, ``row_spacing``, ``row_IFs``.
+    - Tweezer phases: ``phases_list`` (its length follows the platform's tweezer
+      count, but the phase VALUES are chosen here).
+    - Sorting / pulse timing & shape: ``aod_const_len``, ``rampup_length``,
+      ``rampdown_length``, ``ramp_sampling_rate``, ``nb_of_segments``,
+      ``overhead_per_segment``, ``chirp_pulse_amplitude``, ``trig_length``.
+    - Readout: ``threshold``, ``readout_len``.
+    - Standalone-run only (not platform layout): ``qop_ip``, ``cluster_name``,
+      ``save_dir``.
+    """
+    global config, phases_list, total_number_of_tweezers, combiner_rescaling
+
+    # Counts + per-tweezer arrays follow the (possibly platform-synced) tone list.
+    total_number_of_tweezers = len(column_tones)
+    combiner_rescaling = np.ones(len(LF_COL))
+    phases_list = np.random.uniform(0, 1, size=total_number_of_tweezers)
+
+    ############################
+    # Define controller config
+    row_fem = {
+        slot: {
+            "type": "LF",
+            "analog_outputs": _lf_analog_outputs(ports),
+        }
+        for slot, ports in LF_ROW.items()
+    }
+    # Column FEMs/ports are derived from the tone list (group ports by slot), so an
+    # uneven or multi-FEM column split is represented faithfully.
+    col_ports_by_slot = {}
+    for slot, port, _core, _IF in column_tones:
+        col_ports_by_slot.setdefault(slot, set()).add(port)
+    col_fem = {
+        slot: {
+            "type": "LF",
+            "analog_outputs": _lf_analog_outputs(sorted(ports)),
+        }
+        for slot, ports in col_ports_by_slot.items()
+    }
+    trig_fem = {
+        slot: {
+            "type": "LF",
+            "digital_outputs": {
+                p: {
+                    "shareable": shareable,
+                }
+                for p in ports
+            },
+        }
+        for slot, ports in LF_TRIG.items()
+    }
+    readout_fem = {}
+    for slot, port in [LF_RO, LF_LOOPBACK[1]]:
+        readout_fem.setdefault(slot, {"type": "LF", "analog_inputs": {}})
+        readout_fem[slot]["analog_inputs"][port] = {
+            "offset": 0.0,
+            "sampling_rate": 1e9,
+            "shareable": shareable,
+        }
+    slot, port = LF_LOOPBACK[0]
+    readout_fem[slot]["analog_outputs"] = _lf_analog_outputs(port)
+
+    fems = {}
+    for slot in row_fem.keys() | col_fem.keys() | trig_fem.keys() | readout_fem.keys():
+        r, c, t, ro = row_fem.get(slot), col_fem.get(slot), trig_fem.get(slot), readout_fem.get(slot)
+        fems[slot] = _merge_fem(r, c, t, ro)
+
+    controller_config = {
+        "controllers": {
+            "con1": {
+                "type": "opx1000",
+                "fems": fems,
+            }
+        }
+    }
+
+    #########################
+    # Define logical config
+
+    # Elements
+    row_elems = {}
+    for slot, port in LF_ROW.items():
+        core = "row_AOD"
+        row_elems |= {
+            core: _aod_elem(
+                slot,
+                port,
+                {
+                    "rampup": "row_rampup_pulse",
+                    "rampdown": "row_rampdown_pulse",
+                },
+                core=core,
+            ),
+        }
+
+    # Column elements are built directly from the tone list: one element per tweezer.
+    col_elems = {}
+    for slot, port, core, IF in column_tones:
+        col_elems |= {
+            core: _aod_elem(
+                slot,
+                port,
+                {
+                    "rampup": "col_rampup_pulse",
+                    "rampdown": "col_rampdown_pulse",
+                },
+                IF=IF,
+                core=core,
+            ),
+        }
+
+    trig_elems = {}
+    for slot, ports in LF_TRIG.items():
+        for i, port in enumerate(ports):
+            trig_elems |= {
+                f"trig_{i + 1}": {
+                    "digitalInputs": {
+                        "trig": {
+                            "port": ("con1", slot, port),
+                            "delay": 0,
+                            "buffer": 0,
+                        }
+                    },
+                    "operations": {"trig": "trig_pulse"},
+                }
+            }
+
+    readout_elem = {
+        "detector": {
+            "singleInput": {"port": ("con1", LF_LOOPBACK[0][0], LF_LOOPBACK[0][1])},
+            # same as loopback since it is already defined as an analog input in the readout_fem
+            "intermediate_frequency": 0,
+            "operations": {"readout": "readout_zero_pulse"},
+            "outputs": {"out1": ("con1", LF_RO[0], LF_RO[1])},
+            "time_of_flight": 28,
+            "smearing": 0,
         },
-        "row_rampdown_pulse": {
-            "operation": "control",
-            "length": rampdown_length,
-            "waveforms": {"single": "row_rampdown_wf"},
+        "loopback": {
+            "singleInput": {"port": ("con1", LF_LOOPBACK[0][0], LF_LOOPBACK[0][1])},
+            "intermediate_frequency": 0,
+            "operations": {"readout": "readout_zero_pulse"},
+            "outputs": {"out1": ("con1", LF_LOOPBACK[1][0], LF_LOOPBACK[1][1])},
+            "time_of_flight": 28,
+            "smearing": 0,
         },
-        "col_rampup_pulse": {
-            "operation": "control",
-            "length": rampup_length,
-            "waveforms": {"single": "col_rampup_wf"},
+    }
+
+    logical_config = {
+        "elements": {
+            **row_elems,
+            **col_elems,
+            **trig_elems,
+            **readout_elem,
         },
-        "col_rampdown_pulse": {
-            "operation": "control",
-            "length": rampdown_length,
-            "waveforms": {"single": "col_rampdown_wf"},
-        },
-        "trig_pulse": {"operation": "control", "length": trig_length, "digital_marker": "ON"},
-        "readout_zero_pulse": {
-            "operation": "measurement",
-            "length": readout_len,
-            "waveforms": {"single": "zero_wf"},
-            "digital_marker": "ON",
-            "integration_weights": {
-                "constant": "constant_weights",
+        "pulses": {
+            "const_pulse": {"operation": "control", "length": aod_const_len, "waveforms": {"single": "const_wf"}},
+            # large-scale atom transport arbitrary waveform pulses
+            "row_rampup_pulse": {
+                "operation": "control",
+                "length": rampup_length,
+                "waveforms": {"single": "row_rampup_wf"},
+            },
+            "row_rampdown_pulse": {
+                "operation": "control",
+                "length": rampdown_length,
+                "waveforms": {"single": "row_rampdown_wf"},
+            },
+            "col_rampup_pulse": {
+                "operation": "control",
+                "length": rampup_length,
+                "waveforms": {"single": "col_rampup_wf"},
+            },
+            "col_rampdown_pulse": {
+                "operation": "control",
+                "length": rampdown_length,
+                "waveforms": {"single": "col_rampdown_wf"},
+            },
+            "trig_pulse": {"operation": "control", "length": trig_length, "digital_marker": "ON"},
+            "readout_zero_pulse": {
+                "operation": "measurement",
+                "length": readout_len,
+                "waveforms": {"single": "zero_wf"},
+                "digital_marker": "ON",
+                "integration_weights": {
+                    "constant": "constant_weights",
+                },
             },
         },
-    },
-    "waveforms": {
-        "zero_wf": {"type": "constant", "sample": 0.0},
-        "const_wf": {"type": "constant", "sample": chirp_pulse_amplitude},
-        "row_rampup_wf": {
-            "type": "arbitrary",
-            "samples": blackman(
-                rampup_length / (1e9 / ramp_sampling_rate),
-                0.0,
-                chirp_pulse_amplitude,
-            ),
-            "sampling_rate": ramp_sampling_rate,
+        "waveforms": {
+            "zero_wf": {"type": "constant", "sample": 0.0},
+            "const_wf": {"type": "constant", "sample": chirp_pulse_amplitude},
+            "row_rampup_wf": {
+                "type": "arbitrary",
+                "samples": blackman(
+                    rampup_length / (1e9 / ramp_sampling_rate),
+                    0.0,
+                    chirp_pulse_amplitude,
+                ),
+                "sampling_rate": ramp_sampling_rate,
+            },
+            "row_rampdown_wf": {
+                "type": "arbitrary",
+                "samples": blackman(
+                    rampdown_length / (1e9 / ramp_sampling_rate),
+                    chirp_pulse_amplitude,
+                    0.0,
+                ),
+                "sampling_rate": ramp_sampling_rate,
+            },
+            "col_rampup_wf": {
+                "type": "arbitrary",
+                "samples": blackman(
+                    rampup_length / (1e9 / ramp_sampling_rate),
+                    0.0,
+                    chirp_pulse_amplitude,
+                ),
+                "sampling_rate": ramp_sampling_rate,
+            },
+            "col_rampdown_wf": {
+                "type": "arbitrary",
+                "samples": blackman(
+                    rampdown_length / (1e9 / ramp_sampling_rate),
+                    chirp_pulse_amplitude,
+                    0.0,
+                ),
+                "sampling_rate": ramp_sampling_rate,
+            },
         },
-        "row_rampdown_wf": {
-            "type": "arbitrary",
-            "samples": blackman(
-                rampdown_length / (1e9 / ramp_sampling_rate),
-                chirp_pulse_amplitude,
-                0.0,
-            ),
-            "sampling_rate": ramp_sampling_rate,
+        "digital_waveforms": {"ON": {"samples": [(1, 0)]}},
+        "integration_weights": {
+            "constant_weights": {
+                "cosine": [(1.0, readout_len)],
+                "sine": [(0.0, readout_len)],
+            },
+            "cosine_weights": {
+                "cosine": [(1.0, readout_len)],
+                "sine": [(0.0, readout_len)],
+            },
+            "sine_weights": {
+                "cosine": [(0.0, readout_len)],
+                "sine": [(1.0, readout_len)],
+            },
         },
-        "col_rampup_wf": {
-            "type": "arbitrary",
-            "samples": blackman(
-                rampup_length / (1e9 / ramp_sampling_rate),
-                0.0,
-                chirp_pulse_amplitude,
-            ),
-            "sampling_rate": ramp_sampling_rate,
-        },
-        "col_rampdown_wf": {
-            "type": "arbitrary",
-            "samples": blackman(
-                rampdown_length / (1e9 / ramp_sampling_rate),
-                chirp_pulse_amplitude,
-                0.0,
-            ),
-            "sampling_rate": ramp_sampling_rate,
-        },
-    },
-    "digital_waveforms": {"ON": {"samples": [(1, 0)]}},
-    "integration_weights": {
-        "constant_weights": {
-            "cosine": [(1.0, readout_len)],
-            "sine": [(0.0, readout_len)],
-        },
-        "cosine_weights": {
-            "cosine": [(1.0, readout_len)],
-            "sine": [(0.0, readout_len)],
-        },
-        "sine_weights": {
-            "cosine": [(0.0, readout_len)],
-            "sine": [(1.0, readout_len)],
-        },
-    },
-}
+    }
 
-config = controller_config | logical_config
+    config = controller_config | logical_config
+    return config
+
+
+config = build_config()
 
 # %%

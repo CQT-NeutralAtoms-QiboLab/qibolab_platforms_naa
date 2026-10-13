@@ -227,6 +227,83 @@ def merge_qm_sorting_config(platform_config, sorting_config):
 
     return superset
 
+def sync_cfg_from_platform(platform):
+    """Rewrite the sorting pack's hardware/layout globals from the platform, then rebuild.
+
+    The platform (``naa/platform.py`` + ``parameters.json``) is the single source of
+    truth for the hardware **placement + counts**. The pack's ``configuration.py``
+    still carries DEFAULT layout values; this reconciles the subset that genuinely
+    exists on the platform by reading its declared channels and overwriting the
+    matching ``cfg`` globals in place, then calling ``cfg.build_config()`` so
+    ``cfg.config`` is consistent with the writes (print it and the FEMs/ports match
+    the platform).
+
+    Synced from the platform: ``column_tones`` (one ``(slot, port, core, IF)`` per
+    column tweezer), ``total_number_of_tweezers``, and the ``LF_ROW``/``LF_COL``/
+    ``LF_TRIG``/``LF_RO``/``LF_LOOPBACK`` layout. Per-tone IF stays sourced from the
+    pack's ``column_IFs`` (a deferred experiment-spec), only the placement is from the
+    platform. Everything else in ``configuration.py`` is left untouched (see
+    ``build_config``'s docstring for the full experiment-spec list).
+
+    Call it at the point of use (start of ``rearrange_atoms``) so ``cfg`` always
+    matches the platform actually in hand.
+
+    :param platform: an already-built NAA platform.
+    :returns: the ``cfg`` module (same cached object the program builder reads).
+    """
+    controller = _get_qm_controller(platform)
+    channels = controller.channels
+    cfg, _ = _load_qm_sorting()
+
+    col_names = sorted(n for n in channels if n.startswith("col_selector_"))
+    row_names = sorted(n for n in channels if n.startswith("row_selector_"))
+    trig_names = sorted(n for n in channels if n.startswith("trig_"))
+    if not col_names or not row_names:
+        raise RuntimeError("platform declares no col_selector_*/row_selector_* tones.")
+
+    # Columns -> the per-tone list that drives build_config. Index i (sorted col
+    # name) maps to tweezer i, so its IF is the pack's column_IFs[i] (placement from
+    # the platform, frequency still pack-owned).
+    column_tones = []
+    for i, name in enumerate(col_names):
+        ch = channels[name]
+        slot = int(ch.device.split("/")[1])
+        port = int(ch.path)
+        column_tones.append((slot, port, ch.core, cfg.column_IFs[i]))
+    cfg.column_tones = column_tones
+    cfg.total_number_of_tweezers = len(column_tones)
+    # LF_COL kept as {slot: port} for the distinct column slots (its only remaining
+    # use is combiner_rescaling length = number of column FEMs).
+    cfg.LF_COL = {slot: port for slot, port, _core, _IF in column_tones}
+
+    # Row selector.
+    row_ch = channels[row_names[0]]
+    cfg.LF_ROW = {int(row_ch.device.split("/")[1]): int(row_ch.path)}
+
+    # TTL triggers: group digital ports by slot -> {slot: [ports]}.
+    trig_map = {}
+    for name in trig_names:
+        ch = channels[name]
+        trig_map.setdefault(int(ch.device.split("/")[1]), []).append(int(ch.path))
+    cfg.LF_TRIG = trig_map
+
+    # Readout: detector analog input port.
+    det = channels["detector"]
+    cfg.LF_RO = (int(det.device.split("/")[1]), int(det.path))
+
+    # Loopback: output side is the tone named by the loopback channel's ``probe``.
+    lb = channels["loopback"]
+    probe = channels[lb.probe]
+    cfg.LF_LOOPBACK = [
+        (int(probe.device.split("/")[1]), int(probe.path)),
+        cfg.LF_RO,
+    ]
+
+    # Regenerate cfg.config from the synced globals.
+    cfg.build_config()
+    return cfg
+
+
 
 def _platform_element_names(controller):
     """Return the platform's tone/acquisition element names the sorting run uses.
@@ -267,6 +344,10 @@ def rearrange_atoms(platform, *, seed=None, config=None):
     """
     if isinstance(platform, str):
         platform = create_platform(platform)
+
+    # Reconcile the sorting pack's layout globals (and cfg.config) to the platform
+    # before anything reads cfg: the platform is the single source of truth.
+    sync_cfg_from_platform(platform)
 
     controller = _get_qm_controller(platform)
     col_element_names, row_element_name, detector_element_name = _platform_element_names(
