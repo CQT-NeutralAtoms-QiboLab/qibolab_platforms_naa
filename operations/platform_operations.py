@@ -1,17 +1,16 @@
 """Platform-level operations for the NAA platform.
 
-:func:`rearrange_atoms` is the prototype command that performs neutral-atom
-rearrangement by running the *existing* QUA sorting engine (in ``operations/
-qm_sorting``) **through** the qibolab NAA platform — i.e. over the platform's own
+:func:`rearrange_atoms` performs neutral-atom rearrangement by running the QUA
+sorting engine selected by :data:`_BUILDER_FILE` (in ``operations/qm_sorting``)
+**through** the qibolab NAA platform — i.e. over the platform's own
 Quantum Machines connection, via the controller seam
 :meth:`QmController.execute_raw_qua`. The QUA is the engine; qibolab is the driver.
 
 The program addresses the platform's own element keys, and runs against the
 platform-owned ``superset_config`` (the platform layout from
 :func:`build_platform_config` merged with the sorting engine's operations/pulses/
-waveforms via :func:`merge_qm_sorting_config`). Step 6 will make the controller
-hold this superset so ``execute()`` uses it too; for now ``rearrange_atoms`` builds
-it and passes it to the seam explicitly.
+waveforms via :func:`merge_qm_sorting_config`). Both 07 and 08 implement one common
+platform contract; changing :data:`_BUILDER_FILE` is the only algorithm switch.
 """
 
 import copy
@@ -19,23 +18,21 @@ import importlib.util
 import sys
 from pathlib import Path
 
-import numpy as np
-
 from qibolab import create_platform
 from qibolab._core.instruments.qm import QmController
 from qibolab._core.instruments.qm.config import Configuration
 
 _QM_SORTING = Path(__file__).parent / "qm_sorting"
-_BUILDER_FILE = _QM_SORTING / "07_atom_row_by_row_sorting.py"
+_BUILDER_FILE = _QM_SORTING / "08_atom_btc_sorting.py"
 
 
 def _load_qm_sorting():
     """Import the qm_sorting pack and return ``(configuration_module, builder_module)``.
 
     The pack's modules import each other by bare name (``from configuration import
-    *``), so the pack directory must be on ``sys.path``. The program builder lives
-    in a file whose name starts with a digit — not a valid module name for a normal
-    ``import`` — so it is loaded by file path via ``importlib``.
+    *``), so the pack directory must be on ``sys.path``. Sorter filenames start with
+    digits and are loaded by path. The selected module must implement
+    ``build_platform_program`` and ``reconstruct_platform_result``.
     """
     pack = str(_QM_SORTING)
     if pack not in sys.path:
@@ -46,6 +43,13 @@ def _load_qm_sorting():
     spec = importlib.util.spec_from_file_location("qm_sorting_atom_sorting", _BUILDER_FILE)
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
+    required = ("build_platform_program", "reconstruct_platform_result")
+    missing = [name for name in required if not callable(getattr(builder, name, None))]
+    if missing:
+        raise RuntimeError(
+            f"sorting module {_BUILDER_FILE.name!r} does not implement the common "
+            f"platform contract; missing: {', '.join(missing)}"
+        )
     return cfg, builder
 
 
@@ -54,97 +58,28 @@ def build_qm_sorting_program(
     builder,
     *,
     col_element_names,
-    row_element_name,
+    row_element_names,
     detector_element_name,
     seed=None,
+    atom_initial_occupation=None,
+    atom_target_occupation=None,
+    raw_adc_acquisition=False,
 ):
-    """Assemble the explicit inputs and build the ``atom_sorting`` QUA program.
+    """Delegate platform assembly to the selected sorter module.
 
-    Mirrors the standalone-run assembly in ``qm_sorting/07`` (its ``__main__``):
-    centered target pattern, random initial occupation, single collision-free
-    piecewise-chirp run with raw-ADC acquisition. Returns ``(program, context)``
-    where ``context`` holds the Python-side arrays a caller may want for later
-    post-processing (occupation, target, target frequencies).
-
-    The QUA element names the program plays on are passed in (the platform element
-    keys, e.g. ``col_selector_01..14`` / ``row_selector_01`` / ``detector``), so the
-    program drives exactly the elements the platform declares.
+    Both 07 and 08 implement the same contract.  Consequently
+    :data:`_BUILDER_FILE` is the only algorithm selector in the platform layer.
     """
-    # Run configuration — matches the pack's standalone defaults.
-    collision_free = True
-    piecewise_chirp = True
-    analog_occupation_matrix = False
-    raw_adc_acquisition = True
-    single_run = True
-    maximum_chirp_rate = None
-    simulation = False
-    nb_of_segments = 10
-
-    nb_of_rows = cfg.nb_of_rows
-    nb_of_cols = cfg.nb_of_cols
-    total_number_of_tweezers = cfg.total_number_of_tweezers
-    _column_IFs = cfg.column_IFs[:nb_of_cols]
-    _row_IFs = cfg.row_IFs[:nb_of_rows]
-
-    # Centered target pattern.
-    n_border = (nb_of_cols - total_number_of_tweezers) // 2
-    atom_target_occupation = np.ones((nb_of_rows, nb_of_cols), dtype=int)
-    atom_target_occupation[:n_border, :] = 0
-    atom_target_occupation[-n_border:, :] = 0
-    atom_target_occupation[:, :n_border] = 0
-    atom_target_occupation[:, -n_border:] = 0
-
-    # Random initial occupation (optionally seeded for reproducibility).
-    if seed is not None:
-        np.random.seed(seed)
-    atom_initial_occupation = [
-        list(map(int, np.random.choice([0, 1], size=nb_of_cols, p=[0.4, 0.6]))) for _ in range(nb_of_rows)
-    ]
-    atom_location_list_1d = [j for sub in atom_initial_occupation for j in sub]
-
-    atom_target_1d_python = [j for sub in atom_target_occupation for j in sub]
-    target_frequencies_full_python = [
-        [int(_column_IFs[i]) if atom_target_occupation[j][i] else 0 for i in range(len(atom_target_occupation[0]))]
-        for j in range(nb_of_rows)
-    ]
-    target_frequencies_1d = [j for sub in target_frequencies_full_python for j in sub]
-
-    if len(col_element_names) < total_number_of_tweezers:
-        raise ValueError(
-            f"need at least {total_number_of_tweezers} column element names, "
-            f"got {len(col_element_names)}"
-        )
-
-    program = builder.build_atom_sorting(
-        atom_location_list_1d=atom_location_list_1d,
-        atom_target_1d_python=atom_target_1d_python,
-        target_frequencies_1d=target_frequencies_1d,
-        row_IFs=_row_IFs,
-        column_IFs=_column_IFs,
-        phases_list=cfg.phases_list,
-        nb_of_rows=nb_of_rows,
-        nb_of_cols=nb_of_cols,
-        total_number_of_tweezers=total_number_of_tweezers,
-        nb_of_segments=nb_of_segments,
-        aod_const_len=cfg.aod_const_len,
-        maximum_chirp_rate=maximum_chirp_rate,
-        collision_free=collision_free,
-        piecewise_chirp=piecewise_chirp,
-        analog_occupation_matrix=analog_occupation_matrix,
-        raw_adc_acquisition=raw_adc_acquisition,
-        single_run=single_run,
-        simulation=simulation,
+    return builder.build_platform_program(
+        cfg,
         col_element_names=col_element_names,
-        row_element_name=row_element_name,
+        row_element_names=row_element_names,
         detector_element_name=detector_element_name,
-        threshold=cfg.threshold,
+        seed=seed,
+        atom_initial_occupation=atom_initial_occupation,
+        atom_target_occupation=atom_target_occupation,
+        raw_adc_acquisition=raw_adc_acquisition,
     )
-    context = {
-        "atom_initial_occupation": atom_initial_occupation,
-        "atom_target_occupation": atom_target_occupation,
-        "target_frequencies_full_python": target_frequencies_full_python,
-    }
-    return program, context
 
 
 def _get_qm_controller(platform):
@@ -309,19 +244,27 @@ def _platform_element_names(controller):
     """Return the platform's tone/acquisition element names the sorting run uses.
 
     Columns are returned zero-padded and sorted (``col_selector_01..NN``) so index i
-    maps to the tweezer whose core is ``col_AOD_{i+1}``; the single row selector and
-    the ``detector`` acquisition element are returned too.
+    maps to the tweezer whose core is ``col_AOD_{i+1}``. All row selectors are
+    returned; 07 uses the first and 08 uses the full list.
     """
     channels = controller.channels
     col_names = sorted(c for c in channels if c.startswith("col_selector_"))
     row_names = sorted(c for c in channels if c.startswith("row_selector_"))
     if not col_names or not row_names:
         raise RuntimeError("platform declares no col_selector_*/row_selector_* tones.")
-    return col_names, row_names[0], "detector"
+    return col_names, row_names, "detector"
 
 
-def rearrange_atoms(platform, *, seed=None, config=None):
-    """Run neutral-atom rearrangement via the existing QUA sorting engine.
+def rearrange_atoms(
+    platform,
+    *,
+    seed=None,
+    config=None,
+    atom_initial_occupation=None,
+    atom_target_occupation=None,
+    raw_adc_acquisition=False,
+):
+    """Run neutral-atom rearrangement via the selected QUA sorting engine.
 
     Builds the QUA sorting program from the ``qm_sorting`` pack (addressing the
     platform's own element keys) and executes it through the controller seam
@@ -333,14 +276,19 @@ def rearrange_atoms(platform, *, seed=None, config=None):
         connect -> ... -> disconnect sequence). May also be a platform name, in
         which case it is loaded (but still must be connected by the caller).
     :param seed: optional seed for the random initial occupation.
+    :param atom_initial_occupation: optional camera/caller-provided occupation grid;
+        when omitted the selected sorter creates a seeded synthetic grid.
+    :param atom_target_occupation: optional target grid; when omitted the selected
+        sorter creates the centered default target.
+    :param raw_adc_acquisition: legacy diagnostic acquisition, disabled by default;
+        it is not used to determine NAA occupation.
     :param config: QUA config to run against. When ``None`` the controller's held
         ``superset_config`` (built once at platform build) is used; pass an explicit
         config to run against a specific one instead (e.g. a previous command's
         ``controller.last_config``).
     :returns: ``(job, context)`` where ``job`` is the running ``QmJob`` (result
-        streams ``data``/``count``/``raw_data``) and ``context`` holds the Python-side
-        arrays for post-processing (``atom_initial_occupation``,
-        ``atom_target_occupation``, ``target_frequencies_full_python``).
+        streams ``data``/``count`` and sorter-specific diagnostics) and ``context``
+        holds the common Python-side occupation arrays plus sorter metadata.
     """
     if isinstance(platform, str):
         platform = create_platform(platform)
@@ -350,7 +298,7 @@ def rearrange_atoms(platform, *, seed=None, config=None):
     sync_cfg_from_platform(platform)
 
     controller = _get_qm_controller(platform)
-    col_element_names, row_element_name, detector_element_name = _platform_element_names(
+    col_element_names, row_element_names, detector_element_name = _platform_element_names(
         controller
     )
 
@@ -359,9 +307,12 @@ def rearrange_atoms(platform, *, seed=None, config=None):
         cfg,
         builder,
         col_element_names=col_element_names,
-        row_element_name=row_element_name,
+        row_element_names=row_element_names,
         detector_element_name=detector_element_name,
         seed=seed,
+        atom_initial_occupation=atom_initial_occupation,
+        atom_target_occupation=atom_target_occupation,
+        raw_adc_acquisition=raw_adc_acquisition,
     )
 
     # config=None -> the seam uses the controller's held superset_config (set at

@@ -40,13 +40,14 @@ LF_FEM2 = 2               # spare LF-FEM (declared; no channels routed to it yet
 DEVICE = f"{CON}/{LF_FEM1}"
 
 COL_PORT = "3"            # analog output: column AOD (all column tones summed here)
-ROW_PORT = "2"            # analog output: row AOD (the single row selector tone)
+ROW_PORT = "2"            # analog output: row AOD (all logical row tones summed here)
 TRIG_PORTS = ["3", "4"]   # digital outputs: TTL triggers (separate bank from analog)
 ACQUIRE_PORT = "2"        # analog input: readout
 
-N_COLUMNS = 14            # column tones (col_AOD_1..14); the row is one scanned
-                          # selector (core row_AOD), so 14 + 1 = 15 cores fits the
-                          # LF-FEM budget (16, 14 with readout).
+N_COLUMNS = 14            # column tones (col_AOD_1..14)
+N_ROW_TONES = 14          # logical row tones required by BTC. row_selector_02..14
+                          # share cores with col_selector_02..14, so the platform
+                          # still uses 15 distinct cores at 1 GS/s.
 
 # Register the QM-specific config kind used in parameters.json. ``ToneConfig`` and
 # ``DigitalConfig`` are core built-ins (members of ``ChannelConfig``) and need no
@@ -63,11 +64,16 @@ def create() -> Platform:
         channels[f"col_selector_{i + 1:02d}"] = ToneChannel(
             device=DEVICE, path=COL_PORT, core=f"col_AOD_{i + 1}"
         )
-    # Row AOD — a single scanned selector tone (core row_AOD); its frequency is
-    # retuned per row at runtime rather than one core per row.
+    # Row AOD — row_selector_01 is the scanned selector used by 07 and phase 1 of
+    # BTC. The remaining logical tones are used only by BTC phase 2. They share the
+    # column cores pairwise and are never played with their paired column element.
     channels["row_selector_01"] = ToneChannel(
         device=DEVICE, path=ROW_PORT, core="row_AOD"
     )
+    for k in range(2, N_ROW_TONES + 1):
+        channels[f"row_selector_{k:02d}"] = ToneChannel(
+            device=DEVICE, path=ROW_PORT, core=f"col_AOD_{k}"
+        )
     # TTL triggers — one dedicated digital port each.
     for i, port in enumerate(TRIG_PORTS):
         channels[f"trig_{i + 1:02d}"] = DigitalChannel(device=DEVICE, path=port)

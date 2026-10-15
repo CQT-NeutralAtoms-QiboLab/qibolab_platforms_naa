@@ -19,8 +19,9 @@ from qibolab._core.sweeper import Parameter, Sweeper
 
 REPO = pathlib.Path(__file__).parents[1]
 N_COLUMNS = 14
+N_ROW_TONES = 14
 COL_IDS = [f"col_selector_{i + 1:02d}" for i in range(N_COLUMNS)]
-ROW_IDS = ["row_selector_01"]  # single scanned row selector
+ROW_IDS = [f"row_selector_{i + 1:02d}" for i in range(N_ROW_TONES)]
 
 
 @pytest.fixture(scope="module")
@@ -99,6 +100,14 @@ def test_col_row_on_different_ports(platform):
     assert ch[COL_IDS[0]].port != ch[ROW_IDS[0]].port
 
 
+def test_btc_row_tones_share_column_cores_on_the_same_fem(platform):
+    ch = _controller(platform).channels
+    assert ch[ROW_IDS[0]].core == "row_AOD"
+    for k in range(1, N_ROW_TONES):
+        assert ch[ROW_IDS[k]].device == ch[COL_IDS[k]].device
+        assert ch[ROW_IDS[k]].core == ch[COL_IDS[k]].core
+
+
 def test_col_frequencies_distinct_and_positive(platform):
     got = [platform.parameters.configs[c].frequency for c in COL_IDS]
     assert len(got) == N_COLUMNS
@@ -108,7 +117,7 @@ def test_col_frequencies_distinct_and_positive(platform):
 
 def test_row_frequency_positive(platform):
     got = [platform.parameters.configs[r].frequency for r in ROW_IDS]
-    assert len(got) == 1 and got[0] > 0
+    assert len(got) == N_ROW_TONES and all(f > 0 for f in got)
 
 
 # --- config build ----------------------------------------------------------

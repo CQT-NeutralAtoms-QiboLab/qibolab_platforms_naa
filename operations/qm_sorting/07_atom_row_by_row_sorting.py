@@ -547,6 +547,118 @@ def build_atom_sorting(
     return atom_sorting
 
 
+def build_platform_program(
+    cfg,
+    *,
+    col_element_names,
+    row_element_names,
+    detector_element_name,
+    seed=None,
+    atom_initial_occupation=None,
+    atom_target_occupation=None,
+    raw_adc_acquisition=False,
+):
+    """Build 07 through the common platform-facing sorter contract.
+
+    The platform always supplies all declared row elements.  Row-by-row sorting
+    deliberately uses only the first one; BTC uses the full list through the same
+    contract.  Algorithm-specific assembly stays in the selected sorter module so
+    :mod:`platform_operations` does not need 07/08 conditionals.
+    """
+    if not col_element_names or not row_element_names:
+        raise ValueError("07 requires at least one column and one row element")
+
+    nb_of_rows = cfg.nb_of_rows
+    nb_of_cols = cfg.nb_of_cols
+    total_number_of_tweezers = cfg.total_number_of_tweezers
+    column_ifs = cfg.column_IFs[:nb_of_cols]
+    row_ifs = cfg.row_IFs[:nb_of_rows]
+
+    if len(col_element_names) < total_number_of_tweezers:
+        raise ValueError(
+            f"need at least {total_number_of_tweezers} column element names, "
+            f"got {len(col_element_names)}"
+        )
+
+    if atom_target_occupation is None:
+        n_border = (nb_of_cols - total_number_of_tweezers) // 2
+        atom_target_occupation = np.ones((nb_of_rows, nb_of_cols), dtype=int)
+        atom_target_occupation[:n_border, :] = 0
+        atom_target_occupation[-n_border:, :] = 0
+        atom_target_occupation[:, :n_border] = 0
+        atom_target_occupation[:, -n_border:] = 0
+    atom_target_occupation = np.asarray(atom_target_occupation, dtype=int)
+    if atom_target_occupation.shape != (nb_of_rows, nb_of_cols):
+        raise ValueError(
+            "atom_target_occupation must have shape "
+            f"{(nb_of_rows, nb_of_cols)}, got {atom_target_occupation.shape}"
+        )
+
+    if atom_initial_occupation is None:
+        rng = np.random.RandomState(seed)
+        atom_initial_occupation = [
+            list(map(int, rng.choice([0, 1], size=nb_of_cols, p=[0.4, 0.6])))
+            for _ in range(nb_of_rows)
+        ]
+    else:
+        atom_initial_occupation = np.asarray(atom_initial_occupation, dtype=int).tolist()
+    if np.asarray(atom_initial_occupation).shape != (nb_of_rows, nb_of_cols):
+        raise ValueError(
+            "atom_initial_occupation must have shape "
+            f"{(nb_of_rows, nb_of_cols)}, got {np.asarray(atom_initial_occupation).shape}"
+        )
+
+    target_frequencies_full_python = [
+        [int(column_ifs[i]) if atom_target_occupation[j][i] else 0 for i in range(nb_of_cols)]
+        for j in range(nb_of_rows)
+    ]
+    program = build_atom_sorting(
+        atom_location_list_1d=[site for row in atom_initial_occupation for site in row],
+        atom_target_1d_python=[int(site) for row in atom_target_occupation for site in row],
+        target_frequencies_1d=[frequency for row in target_frequencies_full_python for frequency in row],
+        row_IFs=row_ifs,
+        column_IFs=column_ifs,
+        phases_list=cfg.phases_list,
+        nb_of_rows=nb_of_rows,
+        nb_of_cols=nb_of_cols,
+        total_number_of_tweezers=total_number_of_tweezers,
+        nb_of_segments=10,
+        aod_const_len=cfg.aod_const_len,
+        maximum_chirp_rate=None,
+        collision_free=True,
+        piecewise_chirp=True,
+        analog_occupation_matrix=False,
+        raw_adc_acquisition=raw_adc_acquisition,
+        single_run=True,
+        simulation=False,
+        col_element_names=col_element_names,
+        row_element_name=row_element_names[0],
+        detector_element_name=detector_element_name,
+        threshold=cfg.threshold,
+    )
+    return program, {
+        "sorter": "row_by_row",
+        "atom_initial_occupation": atom_initial_occupation,
+        "atom_target_occupation": atom_target_occupation,
+        "target_frequencies_full_python": target_frequencies_full_python,
+        "raw_adc_acquisition": raw_adc_acquisition,
+    }
+
+
+def reconstruct_platform_result(*, data, count, context):
+    """Reconstruct 07 results through the common platform-facing contract."""
+    final = reconstruct_final_occupation(
+        data,
+        count,
+        context["atom_initial_occupation"],
+        np.asarray(context["atom_initial_occupation"]).shape[1],
+    )
+    return {
+        "atom_final_occupation": np.asarray(final, dtype=int),
+        "atom_intermediate_occupation": None,
+    }
+
+
 if __name__ == "__main__":
     #####################################################################
     # Configuration start

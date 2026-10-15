@@ -35,6 +35,7 @@ import platform_operations as ops  # noqa: E402
 
 CORE_BUDGET = 16
 N_COLUMNS = 14
+N_ROW_TONES = 14
 RAMP_OPS = {"rampup", "rampdown", "const"}
 
 
@@ -69,8 +70,9 @@ def test_columns_have_ramp_ops(superset):
 
 def test_row_has_ramp_ops(superset):
     rows = [n for n in superset["elements"] if n.startswith("row_selector_")]
-    assert rows == ["row_selector_01"]
-    assert RAMP_OPS <= set(superset["elements"]["row_selector_01"]["operations"])
+    assert rows == [f"row_selector_{i + 1:02d}" for i in range(N_ROW_TONES)]
+    for name in rows:
+        assert RAMP_OPS <= set(superset["elements"][name]["operations"])
 
 
 def test_detector_has_readout(superset):
@@ -98,6 +100,14 @@ def test_core_budget(superset):
     assert len(cores) <= CORE_BUDGET
 
 
+def test_btc_shared_core_mapping(superset):
+    for k in range(2, N_ROW_TONES + 1):
+        row = superset["elements"][f"row_selector_{k:02d}"]
+        col = superset["elements"][f"col_selector_{k:02d}"]
+        assert row["core"] == col["core"]
+        assert row["singleInput"]["port"][:2] == col["singleInput"]["port"][:2]
+
+
 # --- no pollution ----------------------------------------------------------
 
 def test_build_platform_config_does_not_pollute(platform):
@@ -109,18 +119,36 @@ def test_build_platform_config_does_not_pollute(platform):
 
 # --- program assembles against the superset --------------------------------
 
-def test_program_assembles_against_superset(platform, superset):
+@pytest.mark.parametrize(
+    ("builder_name", "sorter_name"),
+    [
+        ("07_atom_row_by_row_sorting.py", "row_by_row"),
+        ("08_atom_btc_sorting.py", "btc"),
+    ],
+)
+def test_program_assembles_against_superset(
+    platform, superset, monkeypatch, builder_name, sorter_name
+):
+    monkeypatch.setattr(ops, "_BUILDER_FILE", ops._QM_SORTING / builder_name)
     controller = ops._get_qm_controller(platform)
-    cols, row, det = ops._platform_element_names(controller)
+    cols, rows, det = ops._platform_element_names(controller)
     cfg, builder = ops._load_qm_sorting()
-    program, _ = ops.build_qm_sorting_program(
+    program, context = ops.build_qm_sorting_program(
         cfg, builder,
-        col_element_names=cols, row_element_name=row, detector_element_name=det,
+        col_element_names=cols, row_element_names=rows, detector_element_name=det,
         seed=0,
     )
+    assert context["sorter"] == sorter_name
     # every element the program plays on is declared in the superset
-    names = set(cols) | {row, det}
+    names = set(cols) | set(rows) | {det}
     assert names <= set(superset["elements"])
     # assembles (grammar) against the superset
     text = generate_qua_script(program, superset)
     assert text.count("play(") > 0
+    program_text = text.split("\nconfig = ", 1)[0]
+    assert "'row_selector_01'" in program_text
+    if sorter_name == "row_by_row":
+        # 07 receives the complete superset but deliberately drives only row 01.
+        assert "'row_selector_02'" not in program_text
+    else:
+        assert "'row_selector_02'" in program_text
