@@ -11,9 +11,14 @@ qibolab_platforms_naa/          <- point QIBOLAB_PLATFORMS at THIS directory
 |- naa/                         <- platform name -> create_platform("naa")
 |  |- platform.py               <- create() -> Platform.load(...)
 |  |- parameters.json           <- settings / configs (tones, triggers, acquisition) / pulses
+|- operations/
+|  |- platform_operations.py    <- platform/config bridge + rearrange_atoms()
+|  |- qm_sorting/               <- row-by-row QUA sorting engine and macros
 |- _tests/
 |  |- test_platforms.py         <- "does it load" smoke test
 |  |- test_naa_platform.py      <- structure + end-to-end chirp+sweep tests
+|  |- test_superset_config.py   <- merged platform/sorting config checks
+|  |- test_superset_controller.py <- non-destructive controller config checks
 |- README.md
 ```
 
@@ -35,9 +40,50 @@ the OPX1000 — chirped pulses, frequency sweeps, TTL triggers, and acquisition.
 **Layer 2 (site -> qubit) is deferred:** `qubits={}`. There is no qubit model yet
 — tones simply move atoms, and pulses are addressed directly by channel id.
 
-**Current scale:** `N_TWEEZERS = 3` (a 3×3 grid), set by a single constant in
-`naa/platform.py`; raise it (and add the corresponding frequencies) for the full
-array. Column tones sit at 100/90/80 MHz, rows at 50/40/30 MHz.
+**Current hardware-facing scale:** the platform declares 14 column tones and 14
+logical row tones on one LF-FEM at 1 GS/s. `row_selector_01` has its own `row_AOD`
+core. `row_selector_02` through `row_selector_14` share cores pairwise with the
+matching column selectors; each pair is used in mutually exclusive sorting phases.
+The complete platform therefore still uses 15 distinct real-time cores.
+
+The sorting engine currently models a **20×20 lattice**. With 14 available column
+tweezers, its default target is the centered **14×14** region of that lattice. The
+lattice dimensions, row-frequency schedule, target construction, chirp timing, and
+other experiment specifications live in `operations/qm_sorting/configuration.py`;
+the physical FEM, port, core, and channel placement comes from the platform and is
+synchronized into the sorting configuration before a rearrangement run.
+
+## Execution model
+
+Platform creation builds a persistent Quantum Machines **superset config**: the
+hardware layout generated from `naa/platform.py` and `parameters.json`, merged with
+the operations, pulses, waveforms, and integration weights required by the sorting
+engine. This allows both supported execution paths to use the same layout and QM
+connection:
+
+1. `platform.execute(...)` compiles ordinary Qibolab `PulseSequence` objects for
+   direct pulse control, chirps, sweeps, TTL signals, and acquisition.
+2. `rearrange_atoms(platform)` builds the selected QUA sorting program and submits it
+   directly through the platform's `QmController.execute_raw_qua(...)` seam. Both the
+   row-by-row 07 sorter and BTC 08 sorter implement the same platform contract;
+   `_BUILDER_FILE` in `operations/platform_operations.py` is the only selector.
+
+In short:
+
+```text
+create_platform("naa")
+  -> load channels and parameters
+  -> build the persistent QM superset config
+  -> platform.connect()
+  -> platform.execute(...) and/or rearrange_atoms(platform)
+  -> fetch QM result streams and reconstruct the final occupation
+```
+
+The default rearrangement path is still a prototype in one important respect: it
+uses a seeded, synthetic initial occupation matrix unless the caller passes
+`atom_initial_occupation`. Occupation will ultimately come from imaging. Legacy
+analog occupation detection and raw-ADC diagnostics remain available in the sorting
+code for compatibility but are disabled by default and are not used by sorting.
 
 ## Dependency
 

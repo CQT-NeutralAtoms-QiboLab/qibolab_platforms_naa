@@ -18,9 +18,10 @@ from qibolab._core.sequence import PulseSequence
 from qibolab._core.sweeper import Parameter, Sweeper
 
 REPO = pathlib.Path(__file__).parents[1]
-N_TWEEZERS = 3
-COL_IDS = [f"col_selector_{i + 1:02d}" for i in range(N_TWEEZERS)]
-ROW_IDS = [f"row_selector_{i + 1:02d}" for i in range(N_TWEEZERS)]
+N_COLUMNS = 14
+N_ROW_TONES = 14
+COL_IDS = [f"col_selector_{i + 1:02d}" for i in range(N_COLUMNS)]
+ROW_IDS = [f"row_selector_{i + 1:02d}" for i in range(N_ROW_TONES)]
 
 
 @pytest.fixture(scope="module")
@@ -99,16 +100,24 @@ def test_col_row_on_different_ports(platform):
     assert ch[COL_IDS[0]].port != ch[ROW_IDS[0]].port
 
 
-def test_col_frequencies_match_grid(platform):
-    expected = [100e6 - 10e6 * i for i in range(N_TWEEZERS)]  # 100/90/80 MHz
+def test_btc_row_tones_share_column_cores_on_the_same_fem(platform):
+    ch = _controller(platform).channels
+    assert ch[ROW_IDS[0]].core == "row_AOD"
+    for k in range(1, N_ROW_TONES):
+        assert ch[ROW_IDS[k]].device == ch[COL_IDS[k]].device
+        assert ch[ROW_IDS[k]].core == ch[COL_IDS[k]].core
+
+
+def test_col_frequencies_distinct_and_positive(platform):
     got = [platform.parameters.configs[c].frequency for c in COL_IDS]
-    assert got == expected
+    assert len(got) == N_COLUMNS
+    assert len(set(got)) == N_COLUMNS  # distinct tones
+    assert all(f > 0 for f in got)
 
 
-def test_row_frequencies_match_grid(platform):
-    expected = [50e6 - 10e6 * i for i in range(N_TWEEZERS)]  # 50/40/30 MHz
+def test_row_frequency_positive(platform):
     got = [platform.parameters.configs[r].frequency for r in ROW_IDS]
-    assert got == expected
+    assert len(got) == N_ROW_TONES and all(f > 0 for f in got)
 
 
 # --- config build ----------------------------------------------------------
@@ -121,8 +130,8 @@ def test_config_builds_coherently(platform):
         assert "singleInput" in elements[cid]
     col_ifs = [elements[c]["intermediate_frequency"] for c in COL_IDS]
     row_ifs = [elements[r]["intermediate_frequency"] for r in ROW_IDS]
-    assert len(set(col_ifs)) == N_TWEEZERS and all(f != 0 for f in col_ifs)
-    assert len(set(row_ifs)) == N_TWEEZERS and all(f != 0 for f in row_ifs)
+    assert len(set(col_ifs)) == N_COLUMNS and all(f != 0 for f in col_ifs)
+    assert len(set(row_ifs)) == 1 and all(f != 0 for f in row_ifs)
     # triggers are digital, acquisition present
     assert "digitalInputs" in elements["trig_01"]
     assert "outputs" in elements["detector"]
@@ -144,7 +153,7 @@ def test_chirp_sweep_end_to_end(platform):
     ctrl = _controller(platform)
     configs = platform.parameters.configs
 
-    base = configs["col_selector_02"].frequency  # 90 MHz (grid position)
+    base = configs["col_selector_02"].frequency  # this tone's declared base frequency
     sweeper = Sweeper(
         parameter=Parameter.frequency,
         channels=["col_selector_02"],
@@ -173,7 +182,7 @@ def test_sweep_coupling_assertion_fires_when_uncoupled(platform):
     sweeper = Sweeper(
         parameter=Parameter.frequency,
         channels=["col_selector_02"],
-        values=np.linspace(10e6, 20e6, 5),  # base is 90 MHz -> mismatch
+        values=np.linspace(10e6, 20e6, 5),  # does not start at the tone's base -> mismatch
     )
     with pytest.raises(AssertionError):
         _assert_sweep_coupled(platform, "col_selector_02", sweeper)

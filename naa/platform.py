@@ -12,6 +12,7 @@ Layer 2 (site -> qubit) is intentionally deferred: ``qubits={}``. There is no
 qubit model yet — tones simply move atoms.
 """
 
+import importlib.util
 import pathlib
 
 from qibolab import ConfigKinds
@@ -22,9 +23,19 @@ from qibolab._core.platform import Platform
 
 FOLDER = pathlib.Path(__file__).parent
 
+
+def _load_platform_operations():
+    """Load ``operations/platform_operations.py`` by path (it is not a package)."""
+    spec = importlib.util.spec_from_file_location(
+        "naa_platform_operations", FOLDER.parent / "operations" / "platform_operations.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 # --- Hardware addressing (OPX1000 convention: "{controller}/{fem}") -----------
 CON = "con1"
-LF_FEM1 = 1               # LF-FEM carrying col/row AOD tones, triggers, readout
+LF_FEM1 = 1               # LF-FEM carrying col/row AOD tones, triggers
 LF_FEM2 = 2               # spare LF-FEM (declared; no channels routed to it yet)
 DEVICE = f"{CON}/{LF_FEM1}"
 
@@ -46,14 +57,19 @@ def create() -> Platform:
     channels = {}
 
     # Column AOD tones — all share COL_PORT, each on its own real-time core.
-    for i in range(N_TWEEZERS):
+    for i in range(N_COLUMNS):
         channels[f"col_selector_{i + 1:02d}"] = ToneChannel(
             device=DEVICE, path=COL_PORT, core=f"col_AOD_{i + 1}"
         )
-    # Row AOD tones — all share ROW_PORT.
-    for i in range(N_TWEEZERS):
-        channels[f"row_selector_{i + 1:02d}"] = ToneChannel(
-            device=DEVICE, path=ROW_PORT, core=f"row_AOD_{i + 1}"
+    # Row AOD — row_selector_01 is the scanned selector used by 07 and phase 1 of
+    # BTC. The remaining logical tones are used only by BTC phase 2. They share the
+    # column cores pairwise and are never played with their paired column element.
+    channels["row_selector_01"] = ToneChannel(
+        device=DEVICE, path=ROW_PORT, core="row_AOD"
+    )
+    for k in range(2, N_ROW_TONES + 1):
+        channels[f"row_selector_{k:02d}"] = ToneChannel(
+            device=DEVICE, path=ROW_PORT, core=f"col_AOD_{k}"
         )
     # TTL triggers — one dedicated digital port each.
     for i, port in enumerate(TRIG_PORTS):
