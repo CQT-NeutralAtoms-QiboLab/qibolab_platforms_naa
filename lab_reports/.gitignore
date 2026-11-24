@@ -1,0 +1,7 @@
+# Keep only portable diagnostics; full experiment data stays on the lab PC.
+*
+!*/
+!.gitignore
+!README.md
+!execution.log
+!report.json

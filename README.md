@@ -6,6 +6,27 @@ Quantum Machines **OPX1000 (LF-FEM)**.
 Follows the qiboteam platform-repo convention (cf. `qibolab_platforms_nqch`): this
 repository is a directory of platform folders, each discoverable by name.
 
+## Quarc shell development
+
+The separate `quarc_shell/` package provides an operation-level interface to
+the existing QM Quarc/Observe/ARTIQ workflow. Its adapter, local runner, and
+example caller are implemented and checked offline. The specifications are the
+[request/result contract](docs/quarc_shell_contract.md) and
+[execution plan](docs/quarc_shell_execution.md).
+
+Use the [example and adapter guide](docs/quarc_shell_adapter.md) to submit
+calibration or rearrangement requests. The lower-level worker is described in
+the [runner guide](docs/quarc_shell_runner.md). Running either with a valid lab
+installation can start the existing experiment; hardware validation is pending.
+Portable diagnostics use
+[`lab_reports/<run_id>/`](lab_reports/README.md).
+
+See the [offline validation results and lab acceptance procedure](docs/quarc_shell_validation.md)
+for tested behavior, remaining hardware checks, and the existing older-platform
+test failure reproduced from the branch baseline.
+
+## Existing platform layout
+
 ```
 qibolab_platforms_naa/          <- point QIBOLAB_PLATFORMS at THIS directory
 |- naa/                         <- platform name -> create_platform("naa")

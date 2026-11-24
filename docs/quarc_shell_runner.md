@@ -1,0 +1,168 @@
+# Running the Quarc shell worker
+
+The local runner, adapter, and example caller are implemented. For the normal
+caller interface, see the [adapter guide](quarc_shell_adapter.md). This worker executes the
+supported QM host experiment; it is not a simulator. Its offline tests use
+temporary files and synthetic jobs and do not contact instruments.
+
+## Installation and invocation
+
+Use the Python environment that already runs the QM experiment. The runner
+requires Python 3.10 or newer for its own code; the inspected QM project asks for
+Python 3.14. Do not install a second set of hardware dependencies solely to run
+the shell. `--help` and request validation use the Python standard library.
+
+Create a local settings file outside `lab_reports/`. Example paths below must
+be replaced with actual installation paths:
+
+```json
+{
+  "python_executable": "/srv/neutral-atoms/qm-env/bin/python",
+  "qm_checkout": "/srv/neutral-atoms/customer-cqt-wilkowski",
+  "lab_checkout": "/srv/neutral-atoms/cqt-naa",
+  "run_timeout_seconds": null
+}
+```
+
+`python_executable` must name the executable used to launch the runner. Preserve
+the virtual environment's executable path rather than substituting its resolved
+base-interpreter symlink. Paths must be absolute. The optional timeout is in
+seconds; null retains the existing experiment deadlines. The runner logs the
+effective package versions; it does not infer installed versions from wheel names.
+
+Create a request using the [contract](quarc_shell_contract.md), with a new run ID:
+
+```json
+{
+  "schema_version": 1,
+  "run_id": "lab_run_001",
+  "mode": "rearrangement",
+  "shots": 10,
+  "accept_calibration": false
+}
+```
+
+From the platform checkout, run:
+
+```bash
+/srv/neutral-atoms/qm-env/bin/python -u -m quarc_shell.runner \
+  --request /srv/neutral-atoms/requests/lab_run_001.json \
+  --settings /srv/neutral-atoms/settings/lab.json
+```
+
+The existing ARTIQ master must already be running against the selected lab
+checkout's controller repository. Existing Quarc `opx` and `opc` targets, Observe
+installation links, camera configuration, and hardware connections are reused.
+Do not run a standalone experiment or edit shared configuration concurrently.
+
+The initial supported source revisions are QM `03801c2` and lab `308a532`.
+Six adapted/observed source files have checked digests. An unsupported change is
+reported before configuration mutation or deployment; review/update the bridge
+for a new source revision instead of bypassing the check. Geometry/configuration
+files can evolve independently but must pass the baseline 21×21 / 7×7 checks.
+
+## Results and diagnostics
+
+The command prints a compact final status and log location. Detailed output,
+including Python errors and native/subprocess stdout/stderr, goes to:
+
+```text
+<platform_checkout>/lab_reports/<run_id>/execution.log
+<platform_checkout>/lab_reports/<run_id>/report.json
+```
+
+The same run has a full local record under
+`<qm_checkout>/observe-work/data_local/shell_runs/<run_id>/`, including the request,
+configuration snapshots, result manifest, and a log copy. Early setup errors may
+only have the portable record because the QM output directory was unavailable.
+If even the portable directory cannot be written, the command reports that on
+stderr and exits nonzero. Run IDs cannot be reused.
+
+Experiment images/arrays are associated with a unique experiment folder under
+the existing `observe-work/data_local/<date>/` hierarchy, not selected by looking
+for the newest run. Required occupation arrays are checked for shape, shot count,
+and binary values. Missing optional image exports are reported separately.
+
+Exit status is 0 for a completed valid workflow, 1 for a recorded failure, 130
+for a recorded interruption, and 2 when the CLI or initial/final diagnostic
+record cannot be established. A successful workflow does not imply perfect
+physical filling of the target.
+
+Lab operators explicitly commit/push `execution.log` and `report.json` for a run.
+No Git operations happen automatically. Large scientific outputs, bundles,
+installation settings, and full configuration snapshots stay on the lab PC.
+The local `.runner.claim` and `request.raw.json` are diagnostic bookkeeping and
+are excluded from portable Git reports by the directory's ignore rules.
+
+## Calibration and file changes
+
+For calibration, select `mode="calibration"` and choose `accept_calibration`
+explicitly. A complete set of genuine camera frames is required by this initial
+bridge. The existing training routine is used and its configured image limit
+and available validation metrics are recorded. Mock occupation streams are not
+reported as physical rearrangement measurements.
+
+Each calibration writes to a new directory below
+`<resolved-classical>/data/shell_calibrations/<run_id>/`. Acceptance false leaves
+the previous bundle selection and contents intact. Acceptance true selects the
+new bundle only after it was saved and verified. No terminal acceptance question
+is needed, and calibration does not automatically start a subsequent sort.
+
+The runner has separate Python memory but still writes the actual files it opens.
+Snapshots preserve the original settings for inspection; they do not redirect
+the experiment to private configuration copies or undo every write on exit.
+The existing workflow can update frame dimensions in its data JSON, the selected
+bundle path on acceptance, and measured latency CSV values. Those writes remain
+in place and appear in the report.
+
+The requested shot count is different: it is a temporary change to the shared
+ARTIQ YAML before either ARTIQ or OPX consumes it. On normal/error cleanup the
+original bytes are restored if the file still matches the shell's temporary
+version. An outside edit is never overwritten. The ARTIQ dataset database keeps
+the pushed values; the next normal scheduler submission pushes its YAML again.
+
+## Interruption and recovery
+
+Use Ctrl-C or SIGTERM for graceful interruption. The runner attempts to stop its
+known Quarc job and request termination of its own ARTIQ RID. It never flushes
+unrelated jobs. If hardware completion or cleanup cannot be established, the
+result states that uncertainty and retains a recovery journal.
+
+The runner locks both selected checkouts while operating. A journal at
+`<qm_checkout>/.quarc_shell_recovery.json` survives forced termination or power
+loss. A subsequent run refuses to continue while that journal exists. Do not
+delete it just to get past the check.
+
+Recovery is an operator action: first confirm that the previous QM/ARTIQ jobs
+are no longer active. Inspect the journal's run ID, YAML path, original bytes
+(base64 encoded), and original/temporary hashes. Restore the recorded original
+YAML only when its current hash equals the recorded temporary hash, or establish
+that it already equals the original hash. An adapter-generated
+`runner_exit_unknown` marker may have no original bytes because the worker died
+before returning a record; inspect available run snapshots and reconcile the
+actual state rather than guessing a restoration value. If it matches neither, reconcile the
+outside edit manually. Record the recovery in the previous run's report before
+archiving the journal outside its active location. Do not roll back accepted
+calibration/metadata updates as if they were temporary shot settings.
+
+An unreturned deployment or submission response is treated as unknown hardware
+state. A Python process ending is not evidence that instruments stopped. The
+adapter provides forced local-process termination after its 30-second cleanup
+grace period. It records unknown hardware state and preserves or creates a
+recovery marker if a final runner record cannot be trusted.
+
+## Offline validation
+
+With NumPy and PyYAML available in the development environment:
+
+```bash
+python -m unittest discover -s _tests -p 'test_quarc_shell_runner.py' -v
+```
+
+The tests check contract validation, source adaptation/refusal, configuration
+restoration and conflicts, logs/reports, both calibration acceptance choices,
+partial outputs, swallowed ARTIQ errors, and timeout/interruption handling using
+synthetic jobs. An optional check compiles the actual supported sibling source
+files without importing hardware dependencies. This is not QUA compilation or
+lab validation. Installed Quarc/Observe compatibility, bundle APIs, camera/ARTIQ
+operation, cancellation APIs, and physical transport still require a lab run.
