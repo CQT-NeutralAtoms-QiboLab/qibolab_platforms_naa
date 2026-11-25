@@ -61,6 +61,23 @@ reported before configuration mutation or deployment; review/update the bridge
 for a new source revision instead of bypassing the check. Geometry/configuration
 files can evolve independently but must pass the baseline 21×21 / 7×7 checks.
 
+The reviewed 25 November 2026 lab snapshot is also supported: launcher digest
+`e86e214c40408e7c00f48869a404d67a312b849d9a302519883b4c4261a71ae9`
+and implementation digest
+`a65e60e73a26d314ff698ce46efc8460860b571760788e3f3df0a4a936bb8b7c`.
+These files must be updated together; mixed snapshots are rejected. The other
+four source pins remain unchanged. Mode, shots, calibration destination and
+acceptance still come from the shell request. The new launcher keeps its own
+Y-pass disablement and 600-second minimum QM connection timeout; the shell
+does not change those lab choices or the new lane sorting implementation.
+
+This snapshot also uses `cached_optimised_phases_2pi` and `multitone_peak` from
+`app/impl/aod_slm_transfer_experiment.py`, plus `sort_loss_analysis.py` during
+rearrangement analysis. Matching versions must be present in the lab checkout;
+reviewing the two pinned experiment files does not validate these dependencies
+or actual QUA compilation. Offline reference tests simulate hardware and do
+not execute the QUA experiment body.
+
 ## Results and diagnostics
 
 The command prints a compact final status and log location. Detailed output,

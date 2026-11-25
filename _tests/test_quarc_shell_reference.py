@@ -18,7 +18,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from quarc_shell._bridge import SUPPORTED, check_sources
+from quarc_shell._bridge import LAB_20261125, SUPPORTED, check_sources
+from quarc_shell.contracts import ShellError
 from quarc_shell._files import read_json, write_json
 from quarc_shell.runner import run
 
@@ -54,6 +55,7 @@ class ReferenceWorkflowTests(unittest.TestCase):
             self.skipTest("Supported sibling reference repositories are unavailable.")
         # A changed reference must be reviewed, not silently treated as tested.
         self.source_hashes = check_sources(self.qm_source, self.lab_source)
+        self.expected_hashes = SUPPORTED
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
@@ -200,6 +202,12 @@ class ReferenceWorkflowTests(unittest.TestCase):
         return hardware, local
 
     def execute_reference(self, mode, accept=False, submission_fails=False):
+        # Import plotting extensions outside patch.dict(sys.modules): restoring
+        # that dictionary must not unload native extensions between snapshots.
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot
+        import contourpy
         request_path = self.root / "request.json"
         write_json(request_path, {"schema_version": 1, "run_id": "reference", "mode": mode, "shots": 2, "accept_calibration": accept})
         hardware, finder = self.dependencies(submission_fails)
@@ -211,7 +219,7 @@ class ReferenceWorkflowTests(unittest.TestCase):
             sys.meta_path.remove(finder)
         # Only mutable fixture configurations may change, not source originals.
         self.assertEqual(check_sources(self.qm_source, self.lab_source), self.source_hashes)
-        self.assertEqual(check_sources(self.qm, self.lab), {str((self.qm if repo == "qm" else self.lab) / relative): expected for (repo, relative), expected in SUPPORTED.items()})
+        self.assertEqual(check_sources(self.qm, self.lab), {str((self.qm if repo == "qm" else self.lab) / relative): expected for (repo, relative), expected in self.expected_hashes.items()})
         return result
 
     def test_actual_host_and_artiq_calibration_reject(self):
@@ -240,6 +248,43 @@ class ReferenceWorkflowTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed", result)
         self.assertIn("synthetic ARTIQ submission failure", result["errors"][0]["message"])
         self.assertEqual(result["cleanup"]["status"], "incomplete")
+
+
+class UpdatedReferenceWorkflowTests(ReferenceWorkflowTests):
+    """Actual supplied lab launcher/class definitions; instrument calls synthetic."""
+
+    def setUp(self):
+        super().setUp()
+        fixtures = Path(__file__).parent / "fixtures/quarc_shell/20261125"
+        for name, relative in [
+            ("final_tof_sequence.py", "final_tof_sequence.py"),
+            ("tof_experiment.py", "app/impl/tof_experiment.py"),
+        ]:
+            shutil.copyfile(fixtures / name, self.work / relative)
+        self.expected_hashes = SUPPORTED | LAB_20261125
+
+    def dependencies(self, submission_fails=False):
+        hardware, local = super().dependencies(submission_fails)
+        hardware["qm"].QuantumMachinesManager = type("SyntheticQMM", (), {})
+        hardware["sort_loss_analysis"] = module("sort_loss_analysis", analyse_sort_loss=lambda *args: None)
+        return hardware, local
+
+    def test_mixed_snapshots_are_rejected(self):
+        for relative in ("final_tof_sequence.py", "app/impl/tof_experiment.py"):
+            path = self.work / relative
+            supplied = path.read_bytes()
+            path.write_bytes((self.qm_source / "observe-work" / relative).read_bytes())
+            try:
+                with self.assertRaisesRegex(ShellError, "Unsupported source combination"):
+                    check_sources(self.qm, self.lab)
+            finally:
+                path.write_bytes(supplied)
+
+    def test_unreviewed_changes_are_rejected(self):
+        path = self.work / "final_tof_sequence.py"
+        path.write_text(path.read_text() + "\n# unreviewed edit\n")
+        with self.assertRaisesRegex(ShellError, "Unsupported source version"):
+            check_sources(self.qm, self.lab)
 
 
 class DataConfig(dict):

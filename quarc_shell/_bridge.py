@@ -20,17 +20,31 @@ SUPPORTED = {
     ("lab", "experiments/runners/artiq_submit.py"): "082e55b1b111c3ac54a6e84e17c04c25c2581a13e390c382291bcca6cdbda437",
 }
 
+# Reviewed lab snapshot supplied on 25 November 2026. These two files must
+# travel together; accepting each digest independently would allow unreviewed
+# mixtures of old and new experiment code. The other four pins stay unchanged.
+LAB_20261125 = {
+    ("qm", "observe-work/final_tof_sequence.py"): "e86e214c40408e7c00f48869a404d67a312b849d9a302519883b4c4261a71ae9",
+    ("qm", "observe-work/app/impl/tof_experiment.py"): "a65e60e73a26d314ff698ce46efc8460860b571760788e3f3df0a4a936bb8b7c",
+}
+
 
 def check_sources(qm, lab):
-    hashes = {}
-    for (repo, relative), expected in SUPPORTED.items():
+    profiles = [SUPPORTED]
+    if LAB_20261125.keys() <= SUPPORTED.keys():
+        profiles.append(SUPPORTED | LAB_20261125)
+    hashes, observed = {}, {}
+    for repo, relative in SUPPORTED:
         path = (qm if repo == "qm" else lab) / relative
         if not path.is_file():
             raise ShellError("missing_path", "setup", f"Missing supported source: {path}")
         actual = digest(path.read_bytes())
         hashes[str(path)] = actual
-        if actual != expected:
+        observed[repo, relative] = actual
+        if not any(actual == profile[repo, relative] for profile in profiles):
             raise ShellError("configuration_error", "setup", f"Unsupported source version: {path} (sha256 {actual}). Review the bridge before running this revision.")
+    if observed not in profiles:
+        raise ShellError("configuration_error", "setup", "Unsupported source combination: final_tof_sequence.py and app/impl/tof_experiment.py must match the same reviewed snapshot. Update both files together.")
     return hashes
 
 
