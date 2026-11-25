@@ -21,7 +21,7 @@ import numpy as np
 from quarc_shell._bridge import Bridge, adapted_tree, check_sources
 from quarc_shell._experiment import ObservedFuture, ObservedJob
 from quarc_shell._files import ShotTransaction, checkout_lock, digest, read_json, shot_bytes, write_json
-from quarc_shell.contracts import Request, Settings, ShellError
+from quarc_shell.contracts import Request, Settings, ShellError, target_summary
 from quarc_shell.runner import Interrupted, Session, run
 
 
@@ -30,6 +30,20 @@ def request(mode="rearrangement", accept=False, run_id="offline_1"):
 
 
 class ContractTests(unittest.TestCase):
+    def test_reviewed_targets_reject_holes_shifts_and_invalid_values(self):
+        rectangular = [[int(5 <= c < 15) for c in range(21)] for r in range(21)]
+        self.assertEqual(target_summary(rectangular), {"rows": 21, "columns": 10, "sites": 210})
+        legacy = [[int(7 <= r <= 13 and 7 <= c <= 13) for c in range(21)] for r in range(21)]
+        self.assertEqual(target_summary(legacy), {"rows": 7, "columns": 7, "sites": 49})
+        hole = [row[:] for row in rectangular]
+        hole[0][5] = 0
+        invalid = [row[:] for row in rectangular]
+        invalid[0][5] = 2
+        shifted = [[int(6 <= c < 16) for c in range(21)] for r in range(21)]
+        for value in (None, [], rectangular[:-1], hole, invalid, shifted):
+            with self.subTest(value=value), self.assertRaises(ShellError):
+                target_summary(value)
+
     def test_request_rejects_ambiguous_values(self):
         for update in [dict(shots=True), dict(shots=0), dict(schema_version=True), dict(run_id="../escape"),
                        dict(accept_calibration=True), dict(extra=1), dict(mode="unknown")]:

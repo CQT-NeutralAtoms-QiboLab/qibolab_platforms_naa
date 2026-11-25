@@ -287,6 +287,22 @@ class UpdatedReferenceWorkflowTests(ReferenceWorkflowTests):
             check_sources(self.qm, self.lab)
 
 
+class RectangularTargetWorkflowTests(UpdatedReferenceWorkflowTests):
+    """Current lab geometry, actual supplied host, synthetic instruments."""
+
+    def setUp(self):
+        super().setUp()
+        geometry = read_json(Path(__file__).parent / "fixtures/quarc_shell/20261125/geometry_21x10.json")
+        self.data.update(geometry)
+        self.data.save()
+
+    def execute_reference(self, *args, **kwargs):
+        result = super().execute_reference(*args, **kwargs)
+        self.assertEqual(result["target"], {"rows": 21, "columns": 10, "sites": 210})
+        self.assertEqual(read_json(self.data.path)["atom_target_location"], self.data["atom_target_location"])
+        return result
+
+
 class DataConfig(dict):
     def __init__(self, path):
         self.path = path

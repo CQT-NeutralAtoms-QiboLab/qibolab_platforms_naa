@@ -59,7 +59,7 @@ The initial supported source revisions are QM `03801c2` and lab `308a532`.
 Six adapted/observed source files have checked digests. An unsupported change is
 reported before configuration mutation or deployment; review/update the bridge
 for a new source revision instead of bypassing the check. Geometry/configuration
-files can evolve independently but must pass the baseline 21×21 / 7×7 checks.
+files can evolve independently but must pass the 21×21 grid and supported-target checks.
 
 The reviewed 25 November 2026 lab snapshot is also supported: launcher digest
 `e86e214c40408e7c00f48869a404d67a312b849d9a302519883b4c4261a71ae9`
@@ -183,3 +183,17 @@ synthetic jobs. An optional check compiles the actual supported sibling source
 files without importing hardware dependencies. This is not QUA compilation or
 lab validation. Installed Quarc/Observe compatibility, bundle APIs, camera/ARTIQ
 operation, cancellation APIs, and physical transport still require a lab run.
+
+## Current target geometry (25 November 2026)
+
+The current target is a filled 21-row × 10-column rectangle (210 sites) at
+AOD rows 0–20 and columns 5–14, within the existing 21×21 grid. The original
+centered 7×7 target remains supported for compatibility. The shell reads the
+active `atom_target_location` from the existing lab configuration; it does not
+rewrite the target or select any saved alternate patterns. Both runner and
+adapter accept and report the actual supported target in either mode.
+
+The classifier grid, matching bundle requirement and measured occupation-array
+shape remain 21×21 (441 sites); the target describes desired occupied sites,
+not the number of sites to classify. Existing camera and bundle checks still
+apply. A malformed, shifted or unsupported target is rejected before deployment.

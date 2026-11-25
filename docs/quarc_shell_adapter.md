@@ -8,7 +8,8 @@ service, SSH connection, or automatic Git transfer is introduced.
 
 These components have offline checks, not hardware acceptance. A valid lab
 installation/request can launch the real existing experiment. The current
-baseline is a 21×21 grid and centered 7×7 target, not a circuit/gate interface.
+baseline is a 21×21 grid and filled 21×10 target (210 sites); the legacy
+centered 7×7 target is also accepted. Circuit/gate integration remains future work.
 
 ## 1. Prepare installation settings
 

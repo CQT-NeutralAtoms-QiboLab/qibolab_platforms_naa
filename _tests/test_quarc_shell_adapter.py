@@ -100,6 +100,8 @@ result = {'schema_version': 1, 'run_id': request['run_id'], 'mode': request['mod
           'artifacts': artifacts, 'calibration': calibration, 'cleanup': {'status': 'completed', 'message': None},
           'warnings': [], 'errors': [{'code': 'execution_error', 'stage': 'execution', 'message': 'Synthetic failure'}] if failed else []}
 if behavior == 'wrong_id': result['run_id'] = 'different_run'
+if behavior == 'target_21x10': result['target'] = {'rows': 21, 'columns': 10, 'sites': 210}
+if behavior == 'bad_target': result['target'] = {'rows': 21, 'columns': 10, 'sites': 49}
 if behavior == 'incomplete_cleanup': result['cleanup']['status'] = 'unknown'
 report = {'schema_version': 1, 'request': request, 'result': result,
           'repositories': {}, 'environment': {}, 'configuration': {}, 'file_changes': []}
@@ -193,9 +195,18 @@ class AdapterTests(unittest.TestCase):
                 self.assertEqual(result["status"], "succeeded", result)
                 self.assertIs(result["calibration"]["selected_for_future_runs"], accept)
 
+    def test_rectangular_target_is_accepted_in_both_modes(self):
+        self.behavior.write_text("target_21x10")
+        for mode in ("rearrangement", "calibration"):
+            with self.subTest(mode=mode), patch.object(adapter, "__file__", str(self.package / "adapter.py")), patch.object(adapter, "_new_run_id", return_value=f"rectangular_{mode}"):
+                result = adapter.run_experiment(self.settings, mode=mode, shots=2,
+                                               accept_calibration=False if mode == "calibration" else None)
+                self.assertEqual(result["status"], "succeeded", result)
+                self.assertEqual(result["target"], {"rows": 21, "columns": 10, "sites": 210})
+
     def test_untrustworthy_results_fail_and_retain_original_report(self):
         behaviors = ["malformed", "no_manifest", "wrong_id", "bad_shape", "non_binary", "missing_output",
-                     "truncated", "crash", "contradictory_exit", "incomplete_cleanup", "bad_provenance"]
+                     "truncated", "crash", "contradictory_exit", "incomplete_cleanup", "bad_provenance", "bad_target"]
         for behavior in behaviors:
             with self.subTest(behavior=behavior), patch.object(adapter, "__file__", str(self.package / "adapter.py")), patch.object(adapter, "_new_run_id", return_value=behavior):
                 self.behavior.write_text(behavior)

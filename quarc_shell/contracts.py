@@ -9,6 +9,31 @@ import re
 SCHEMA_VERSION = 1
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,80}\Z", re.ASCII)
 
+# Half-open AOD row/column bounds on the existing 21x21 classifier grid.
+# Keep the original target for compatibility with saved configurations.
+TARGET_WINDOWS = ((0, 21, 5, 15), (7, 14, 7, 14))
+TARGET_SUMMARIES = tuple(
+    {"rows": r1 - r0, "columns": c1 - c0, "sites": (r1 - r0) * (c1 - c0)}
+    for r0, r1, c0, c1 in TARGET_WINDOWS
+)
+
+
+def target_summary(target):
+    """Validate a reviewed target matrix and describe it without changing it."""
+    valid = (isinstance(target, list) and len(target) == 21
+             and all(isinstance(row, list) and len(row) == 21
+                     and all(type(x) in (int, bool) and x in (0, 1) for x in row)
+                     for row in target))
+    if valid:
+        for bounds, summary in zip(TARGET_WINDOWS, TARGET_SUMMARIES):
+            r0, r1, c0, c1 = bounds
+            expected = [[int(r0 <= r < r1 and c0 <= c < c1) for c in range(21)] for r in range(21)]
+            if target == expected:
+                return dict(summary)
+    raise ShellError("configuration_error", "setup",
+                     "Expected the filled 21×10 target (rows 0–20, columns 5–14), "
+                     "or the legacy centered 7×7 target, in the 21×21 grid.")
+
 
 class ShellError(Exception):
     """An actionable execution error with a stable report code and stage."""

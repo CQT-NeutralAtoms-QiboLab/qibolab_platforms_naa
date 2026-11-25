@@ -6,7 +6,7 @@ Date: 24 November 2026. Status: **step 1 specification**. This defines the first
 
 The shell offers two operations through one request format: run the existing rearrangement workflow, or capture images and train its classifier. The caller selects the operation; QM's existing Quarc/Observe/ARTIQ system performs it. All execution and file exchange happen on the lab PC.
 
-The initial supported setup is the current **21×21 grid with a centered filled 7×7 target**, using its matching camera configuration and classifier data. These are existing experiment settings, not caller-supplied matrices in this first contract. Rearrangement requires an existing matching trained bundle; calibration can create one without requiring a previous trained bundle.
+The current supported setup is a **21×21 grid with a filled 21-row × 10-column target (210 sites), covering AOD rows 0–20 and columns 5–14**. The legacy centered 7×7 target remains supported, using its matching camera configuration and classifier data. These are existing experiment settings, not caller-supplied matrices in this first contract. Rearrangement requires an existing matching trained bundle; calibration can create one without requiring a previous trained bundle.
 
 The example caller, adapter, runner, and contract implementation will belong to this repository. This document specifies their shared data format, independently of which Python executable runs the runner. Native gates, circuit transpilation, and a circuit-facing backend are future work. It will require connecting more Qibo native operations to the adapter. 
 
@@ -83,7 +83,7 @@ The following is an illustrative successful rearrangement manifest. Paths and id
   "run_dir": "/srv/neutral-atoms/customer-cqt-wilkowski/observe-work/data_local/shell_runs/20261124T061500Z_a31f9c2e",
   "log_path": "/srv/neutral-atoms/customer-cqt-wilkowski/observe-work/data_local/shell_runs/20261124T061500Z_a31f9c2e/execution.log",
   "geometry": {"rows": 21, "columns": 21},
-  "target": {"rows": 7, "columns": 7, "sites": 49},
+  "target": {"rows": 21, "columns": 10, "sites": 210},
   "artifacts": [
     {
       "kind": "occupation_before",

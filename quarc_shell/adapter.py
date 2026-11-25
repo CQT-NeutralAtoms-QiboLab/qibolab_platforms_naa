@@ -13,7 +13,7 @@ import threading
 import uuid
 
 from ._files import atomic_bytes, read_json, write_json
-from .contracts import Request, Settings, ShellError
+from .contracts import Request, Settings, ShellError, TARGET_SUMMARIES
 
 CLEANUP_GRACE_SECONDS = 30
 KINDS = {"occupation_before", "occupation_after", "occupation_all_images", "frames", "plots", "timing", "classifier_bundle"}
@@ -118,7 +118,7 @@ def _validate_report(report, request, settings, portable, returncode):
         return result
     _require(not result["errors"] and cleanup["status"] in ("completed", "not_needed")
              and count == request.shots and result["run_dir"] is not None, "Incomplete workflow reported as successful.")
-    _require(result["geometry"] == {"rows": 21, "columns": 21} and result["target"] == {"rows": 7, "columns": 7, "sites": 49}, "Unexpected successful grid/target.")
+    _require(result["geometry"] == {"rows": 21, "columns": 21} and result["target"] in TARGET_SUMMARIES, "Unexpected successful grid/target.")
     for artifact in result["artifacts"]:
         _require(Path(artifact["path"]).exists(), f"Reported output is missing: {artifact['path']}")
     if request.mode == "rearrangement":

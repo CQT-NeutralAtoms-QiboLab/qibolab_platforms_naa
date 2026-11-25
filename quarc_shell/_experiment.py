@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 import time
 
-from .contracts import ShellError
+from .contracts import ShellError, target_summary
 from ._files import inventory, read_json
 
 
@@ -87,8 +87,7 @@ class Experiment:
         self.yaml_data = yaml.safe_load(self.yaml_path.read_text())
         require(data.get("grid_rows") == 21 and data.get("grid_cols") == 21, "Expected a 21×21 grid.")
         target = data.get("atom_target_location")
-        expected = [[int(7 <= r <= 13 and 7 <= c <= 13) for c in range(21)] for r in range(21)]
-        require(target == expected, "Expected a centered filled 7×7 target in the 21×21 grid.")
+        target_info = target_summary(target)
         for key in ["tweezer_column_location", "tweezer_row_location"]:
             values = data.get(key)
             require(isinstance(values, list) and len(values) == 21 and all(type(x) in (int, float) and math.isfinite(x) for x in values), f"Invalid {key}.")
@@ -111,7 +110,7 @@ class Experiment:
             require(self.previous_bundle is not None and self.previous_bundle.is_dir(), f"Missing classifier bundle: {self.previous_bundle}", "missing_path")
             self.load_bundle(self.previous_bundle)
             self.report["configuration"]["bundle_inventory"] = inventory(self.previous_bundle)
-        self.result.update(geometry={"rows": 21, "columns": 21}, target={"rows": 7, "columns": 7, "sites": 49})
+        self.result.update(geometry={"rows": 21, "columns": 21}, target=target_info)
         self.report["configuration"].update(
             geometry_json=str(self.data_path), camera_json=str(self.camera_path),
             shared_yaml=str(self.yaml_path), selected_bundle=str(self.previous_bundle) if self.previous_bundle else None,
@@ -153,8 +152,7 @@ class Experiment:
         require(cls.num_shots == self.request.shots and cls.DO_SORT == (self.request.mode == "rearrangement"), "Effective OPX mode/shots do not match the request.")
         require(self.namespace["FRAMES_PER_SHOT"] == self.image_count and cls.SORT_ROUNDS == self.image_count - 1, "OPX/ARTIQ image-round count mismatch.")
         require(self.namespace["plan"].nb_of_rows == 21 and self.namespace["plan"].nb_of_cols == 21, "Effective OPX grid mismatch.")
-        expected_target = [[int(7 <= r <= 13 and 7 <= c <= 13) for c in range(21)] for r in range(21)]
-        require(self.namespace["plan"].atom_target_list == expected_target, "Effective OPX target mismatch.")
+        require(target_summary(self.namespace["plan"].atom_target_list) == self.result["target"], "Effective OPX target mismatch.")
         self.deploy_attempted = True
         self.update_journal("deploying")
         self.job = ObservedJob(original(*args, **kwargs), self)
