@@ -5,6 +5,7 @@ Reference source is copied to a temporary installation, never edited in place.
 """
 
 from concurrent.futures import Future
+import ast
 import importlib.abc
 import importlib.util
 from pathlib import Path
@@ -18,9 +19,9 @@ from unittest.mock import patch
 
 import numpy as np
 
-from quarc_shell._bridge import LAB_20261125, SUPPORTED, check_sources
+from quarc_shell._bridge import LAB_20261125, LAB_20261215, SUPPORTED, check_sources, structure_digest
 from quarc_shell.contracts import ShellError
-from quarc_shell._files import read_json, write_json
+from quarc_shell._files import digest, read_json, write_json
 from quarc_shell.runner import run
 
 
@@ -47,6 +48,8 @@ class LocalModules(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
 
 class ReferenceWorkflowTests(unittest.TestCase):
+    image_count = 3
+
     def setUp(self):
         references = Path(__file__).resolve().parents[2]
         self.qm_source = references / "customer-cqt-wilkowski"
@@ -138,7 +141,7 @@ class ReferenceWorkflowTests(unittest.TestCase):
 
         def capture(job, *, count, **kwargs):
             case.events.append("capture")
-            case.assertEqual(count, 6)
+            case.assertEqual(count, 2 * case.image_count)
             future = Future()
             future.set_result([np.zeros((384, 384), dtype=np.uint16) for _ in range(count)])
             return future
@@ -151,14 +154,14 @@ class ReferenceWorkflowTests(unittest.TestCase):
 
         def calibrate(*, image_dir, output_dir, max_images=200, **kwargs):
             case.events.append("train")
-            case.assertEqual(len(list(image_dir.glob("*.raw"))), 6)
+            case.assertEqual(len(list(image_dir.glob("*.raw"))), 2 * case.image_count)
             case.make_bundle(output_dir)
             return Bundle()
 
         def fetch(job, name, target, streams):
             case.events.append("fetch")
             if "atom_location" in streams:
-                value = np.zeros((2, 3, 21, 21), dtype=int)
+                value = np.zeros((2, case.image_count, 21, 21), dtype=int)
                 value[:, 1:] = np.rot90(np.asarray(case.data["atom_target_location"]), -1)
                 return {"atom_location": {"value": value.ravel()}}
             return {key: {"value": np.asarray([0, 1000])} for key in streams}
@@ -282,8 +285,53 @@ class UpdatedReferenceWorkflowTests(ReferenceWorkflowTests):
 
     def test_unreviewed_changes_are_rejected(self):
         path = self.work / "final_tof_sequence.py"
-        path.write_text(path.read_text() + "\n# unreviewed edit\n")
-        with self.assertRaisesRegex(ShellError, "Unsupported source version"):
+        path.write_text(path.read_text().replace("CALIBRATION_GAP_S = 0.2", "CALIBRATION_GAP_S = 0.3"))
+        with self.assertRaisesRegex(ShellError, "Experiment instructions changed"):
+            check_sources(self.qm, self.lab)
+
+    def test_comments_and_formatting_preserve_exact_hash_reporting(self):
+        before = check_sources(self.qm, self.lab)
+        for repo, relative in SUPPORTED:
+            path = (self.qm if repo == "qm" else self.lab) / relative
+            path.write_text("# formatting-only lab edit\n\n" + ast.unparse(ast.parse(path.read_bytes())) + "\n")
+        after = check_sources(self.qm, self.lab)
+        self.assertNotEqual(before, after)
+        for path, sha in after.items():
+            self.assertEqual(sha, digest(Path(path).read_bytes()))
+
+    def test_overridden_defaults_are_accepted(self):
+        for relative in ("final_tof_sequence.py", "app/impl/tof_experiment.py"):
+            path = self.work / relative
+            tree = ast.parse(path.read_bytes())
+            for node in tree.body:
+                if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                    if node.targets[0].id in ("CALIBRATE", "CALIBRATION_BUNDLE_DIR", "CQT_NAA_ROOT"):
+                        node.value = ast.Constant("ignored original default")
+            path.write_text(ast.unparse(tree) + "\n")
+        check_sources(self.qm, self.lab)
+
+    def test_missing_control_and_extra_deployment_have_specific_errors(self):
+        path = self.work / "final_tof_sequence.py"
+        original = path.read_text()
+        for source, message in [
+            (original.replace("CALIBRATE =", "RENAMED_CALIBRATE ="), "Required settings"),
+            (original + "\nquarc.run(experiment.run)\n", "Required sequence execution calls"),
+        ]:
+            with self.subTest(message=message):
+                path.write_text(source)
+                with self.assertRaisesRegex(ShellError, message):
+                    check_sources(self.qm, self.lab)
+        path.write_text(original)
+
+    def test_instruction_order_and_algorithm_changes_are_rejected(self):
+        path = self.work / "final_tof_sequence.py"
+        path.write_text(path.read_text().replace("    _start_artiq_sequence(", "    job.wait(timeout=1)\n    _start_artiq_sequence("))
+        with self.assertRaisesRegex(ShellError, "Experiment instructions changed"):
+            check_sources(self.qm, self.lab)
+        path.write_bytes((Path(__file__).parent / "fixtures/quarc_shell/20261125/final_tof_sequence.py").read_bytes())
+        implementation = self.work / "app/impl/tof_experiment.py"
+        implementation.write_text(implementation.read_text().replace("DO_SORT = True", "DO_SORT = False"))
+        with self.assertRaisesRegex(ShellError, "Experiment instructions changed"):
             check_sources(self.qm, self.lab)
 
 
@@ -301,6 +349,65 @@ class RectangularTargetWorkflowTests(UpdatedReferenceWorkflowTests):
         self.assertEqual(result["target"], {"rows": 21, "columns": 10, "sites": 210})
         self.assertEqual(read_json(self.data.path)["atom_target_location"], self.data["atom_target_location"])
         return result
+
+
+class CurrentLabWorkflowTests(UpdatedReferenceWorkflowTests):
+    """December QM sources and lab settings; instrument execution synthetic."""
+
+    image_count = 2
+
+    def setUp(self):
+        super().setUp()
+        fixtures = Path(__file__).parent / "fixtures/quarc_shell/20261215"
+        for name, destination in (("qm", self.qm), ("lab", self.lab)):
+            for path in (fixtures / name).rglob("*"):
+                if path.is_file():
+                    output = destination / path.relative_to(fixtures / name)
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(path, output)
+        self.data.update(read_json(self.data.path))
+        self.data["calibration_bundle_dir"] = str(self.old_bundle)
+        self.data.save()
+        self.expected_hashes = SUPPORTED | LAB_20261215
+
+    def execute_reference(self, *args, **kwargs):
+        result = super().execute_reference(*args, **kwargs)
+        self.assertEqual(result["target"], {"rows": 21, "columns": 10, "sites": 210})
+        if result["status"] == "succeeded":
+            self.assertEqual(read_json(self.platform / "lab_reports/reference/report.json")["configuration"]["image_count"], 2)
+        return result
+
+    def test_old_shared_source_with_new_experiment_is_rejected(self):
+        path = self.work / "shared.py"
+        path.write_bytes((self.qm_source / "observe-work/shared.py").read_bytes())
+        with self.assertRaisesRegex(ShellError, "Unsupported source combination"):
+            check_sources(self.qm, self.lab)
+
+    def test_accepted_edits_execute_with_requested_mode_in_both_operations(self):
+        # Reuse inherited mode-specific tests on this edited snapshot. Each
+        # subtest gets a new installation because run IDs must never be reused.
+        for mode in ("rearrangement", "calibration"):
+            with self.subTest(mode=mode):
+                case = CurrentLabWorkflowTests("test_actual_host_and_artiq_rearrangement")
+                case.setUp()
+                try:
+                    path = case.work / "final_tof_sequence.py"
+                    tree = ast.parse(path.read_bytes())
+                    for node in tree.body:
+                        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                            if node.targets[0].id == "CALIBRATE":
+                                node.value = ast.Constant(mode != "calibration")
+                            elif node.targets[0].id in ("CQT_NAA_ROOT", "CALIBRATION_BUNDLE_DIR"):
+                                node.value = ast.Constant("/unused-original-default")
+                    original_structure = structure_digest(path.read_bytes(), path)
+                    path.write_text("# accepted lab edit\n" + ast.unparse(tree) + "\n")
+                    self.assertEqual(structure_digest(path.read_bytes(), path), original_structure)
+                    # The source-integrity assertion should use edited bytes.
+                    case.expected_hashes = case.expected_hashes | {("qm", "observe-work/final_tof_sequence.py"): digest(path.read_bytes())}
+                    result = case.execute_reference(mode)
+                    self.assertEqual(result["status"], "succeeded", result)
+                finally:
+                    case.doCleanups()
 
 
 class DataConfig(dict):

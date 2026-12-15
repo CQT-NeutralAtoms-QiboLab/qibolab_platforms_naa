@@ -56,9 +56,10 @@ installation links, camera configuration, and hardware connections are reused.
 Do not run a standalone experiment or edit shared configuration concurrently.
 
 The initial supported source revisions are QM `03801c2` and lab `308a532`.
-Six adapted/observed source files have checked digests. An unsupported change is
-reported before configuration mutation or deployment; review/update the bridge
-for a new source revision instead of bypassing the check. Geometry/configuration
+Six adapted/observed source files have checked Python-structure fingerprints.
+Comments, whitespace/formatting and defaults replaced by the shell are ignored.
+Other instruction changes require compatibility review before configuration
+mutation or deployment. Exact file hashes are still recorded. Geometry/configuration
 files can evolve independently but must pass the 21×21 grid and supported-target checks.
 
 The reviewed 25 November 2026 lab snapshot is also supported: launcher digest
@@ -77,6 +78,59 @@ rearrangement analysis. Matching versions must be present in the lab checkout;
 reviewing the two pinned experiment files does not validate these dependencies
 or actual QUA compilation. Offline reference tests simulate hardware and do
 not execute the QUA experiment body.
+
+## Supported December 2026 snapshot
+
+The shell also accepts QM `cqt-dev` commit
+`a4aa152666a66e791e8ed4b2b08f8f0e2470f0ce`, reviewed with lab `cqt-dev` commit
+`f50126ecba3c92f7046e78f11f164b7f63c6861f`. The sequence file
+`final_tof_sequence.py`, its implementation `app/impl/tof_experiment.py`, and
+`shared.py` have a new matched structure profile. The lab submission sources
+remain unchanged. Other configurations continue through the existing data checks.
+The compatibility update adds this reviewed version. The relaxation below also
+permits limited edits without registering another byte-for-byte file version.
+
+The current lab YAML supplies two image times, 20 ms and 120 ms. The shell uses
+that list to determine capture counts and image rounds; it still temporarily
+sets the requested shot count on both QM and ARTIQ paths. The registry's
+`tof_tweezer` mapping remains unchanged; the added optical-pumping entry is not
+selected by the shell.
+
+The new QM experiment defaults `MIN_LOADED_ATOMS` to the target's site count.
+With the 210-site target, a shot starting with fewer than 210 classified atoms
+still takes images but skips sorting. Workflow success therefore does not prove
+that atoms moved or that the target filled. The shell preserves this behavior.
+Hardware protocol revision 9 in the updated device database and actual QUA
+compilation, timing, camera operation and classifier compatibility require lab
+validation. The permanent offline reference tests simulate those boundaries.
+
+## Allowed source edits
+
+The compatibility gate parses the six checked Python files without importing or
+executing them. It compares normalized syntax against static, reviewed structure
+fingerprints in `quarc_shell/_source_fingerprints.py`. Reference files need not
+exist on the lab PC. The gate never learns or accepts new instructions merely
+because it sees them in a checkout.
+
+Allowed edits are comments, formatting/whitespace that preserve the parsed code,
+and changes to the right-hand side of assignments the shell actually replaces:
+`CALIBRATE`, `CQT_NAA_ROOT` and `CALIBRATION_BUNDLE_DIR` in the sequence file,
+and `CQT_NAA_ROOT` in its experiment implementation. Each required assignment
+must still occur exactly once at module level. Execution-call counts and the
+calibration acceptance prompt are checked before structure comparison. Changed
+instructions, call ordering, algorithms, docstrings, logging strings, function
+signatures, missing controls or mixed reviewed snapshots still require review.
+Configuration files remain subject to their existing data checks.
+
+This changes compatibility checks, not experimental behavior. `CALIBRATE` is
+still supplied by the requested mode, and replacement paths come from settings
+and the run-specific destination. No source file is rewritten on disk. Reports
+retain the exact observed SHA256 for every checked file even when accepted
+comments/defaults make it differ from a reference byte digest. Error messages
+distinguish required settings/calls from changed experiment instructions.
+
+See [the lab retest instructions](quarc_shell_lab_retest.md) for updating the
+three checkouts, running the two operations and locating new diagnostics.
 
 ## Results and diagnostics
 

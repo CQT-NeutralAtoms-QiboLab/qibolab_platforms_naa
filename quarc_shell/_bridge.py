@@ -4,12 +4,14 @@ import ast
 from contextlib import contextmanager
 import importlib.abc
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
 
 from .contracts import ShellError
 from ._files import digest
+from ._source_fingerprints import REVIEWED_STRUCTURE
 
 SUPPORTED = {
     ("qm", "observe-work/final_tof_sequence.py"): "b4c2f939e9a98bdaf67fa9cd857688d81a7900d558ee5a62f0e64ac3c3b3f1e6",
@@ -28,23 +30,76 @@ LAB_20261125 = {
     ("qm", "observe-work/app/impl/tof_experiment.py"): "a65e60e73a26d314ff698ce46efc8460860b571760788e3f3df0a4a936bb8b7c",
 }
 
+# QM cqt-dev a4aa152 with lab cqt-dev f50126e. The lab's three pinned
+# submission sources are unchanged from the initial reference. Its updated
+# YAML/registry remain data inputs validated by the runner.
+LAB_20261215 = {
+    ("qm", "observe-work/final_tof_sequence.py"): "a3a8f478d07c05c3f373ac8b38496be65e2032b930bbc82cbacb03af3de45507",
+    ("qm", "observe-work/app/impl/tof_experiment.py"): "042cc400319e495c395fff74b78149400a683dc7575fb0fe2d2fbddbb6e2ebaa",
+    ("qm", "observe-work/shared.py"): "6205a4133a05afb85e9f768105450a364734394c19e935d0eeeb47c31c963cd5",
+}
+
+def structure_digest(source, path):
+    """Ignore formatting/comments and only defaults replaced before execution."""
+    relative = Path(path).as_posix()
+    if relative.endswith("observe-work/final_tof_sequence.py"):
+        tree = adapted_tree(source, path, {
+            "CQT_NAA_ROOT": Path("/__quarc_shell__/lab"),
+            "CALIBRATE": False,
+            "CALIBRATION_BUNDLE_DIR": Path("/__quarc_shell__/bundle"),
+        }, host=True)
+    elif relative.endswith("observe-work/app/impl/tof_experiment.py"):
+        tree = adapted_tree(source, path, {"CQT_NAA_ROOT": Path("/__quarc_shell__/lab")})
+    else:
+        tree = ast.parse(source, filename=str(path))
+
+    def normalized(node):
+        if isinstance(node, ast.AST):
+            # Empty optional fields can differ between Python minor versions.
+            # Source locations are AST attributes, not fields, and are omitted.
+            return [type(node).__name__, {
+                name: normalized(value) for name, value in ast.iter_fields(node)
+                if value is not None and value != []
+                and not (isinstance(node, (ast.Import, ast.ImportFrom))
+                         and name == "is_lazy" and value == 0)
+            }]
+        if isinstance(node, list):
+            return [normalized(value) for value in node]
+        return repr(node)
+
+    return digest(json.dumps(normalized(tree), sort_keys=True, ensure_ascii=True).encode())
+
 
 def check_sources(qm, lab):
     profiles = [SUPPORTED]
-    if LAB_20261125.keys() <= SUPPORTED.keys():
-        profiles.append(SUPPORTED | LAB_20261125)
-    hashes, observed = {}, {}
+    for snapshot in (LAB_20261125, LAB_20261215):
+        if snapshot.keys() <= SUPPORTED.keys():
+            profiles.append(SUPPORTED | snapshot)
+    hashes, matching_profiles = {}, set(range(len(profiles)))
     for repo, relative in SUPPORTED:
         path = (qm if repo == "qm" else lab) / relative
         if not path.is_file():
             raise ShellError("missing_path", "setup", f"Missing supported source: {path}")
-        actual = digest(path.read_bytes())
+        raw = path.read_bytes()
+        actual = digest(raw)
         hashes[str(path)] = actual
-        observed[repo, relative] = actual
-        if not any(actual == profile[repo, relative] for profile in profiles):
-            raise ShellError("configuration_error", "setup", f"Unsupported source version: {path} (sha256 {actual}). Review the bridge before running this revision.")
-    if observed not in profiles:
-        raise ShellError("configuration_error", "setup", "Unsupported source combination: final_tof_sequence.py and app/impl/tof_experiment.py must match the same reviewed snapshot. Update both files together.")
+        try:
+            structure = structure_digest(raw, path)
+        except (SyntaxError, ValueError) as error:
+            raise ShellError("configuration_error", "setup", f"Cannot parse experiment source {path}: {error}") from error
+        matches = {
+            i for i, profile in enumerate(profiles)
+            if structure == REVIEWED_STRUCTURE.get(profile[repo, relative])
+            or (profile[repo, relative] not in REVIEWED_STRUCTURE and actual == profile[repo, relative])
+        }
+        if not matches:
+            raise ShellError("configuration_error", "setup",
+                             f"Experiment instructions changed in {path} (sha256 {actual}). "
+                             "Comments, formatting and defaults replaced by the shell are allowed; "
+                             "other code changes require compatibility review.")
+        matching_profiles &= matches
+    if not matching_profiles:
+        raise ShellError("configuration_error", "setup", "Unsupported source combination: final_tof_sequence.py, app/impl/tof_experiment.py and shared.py must match the same reviewed snapshot.")
     return hashes
 
 
@@ -59,7 +114,7 @@ def adapted_tree(source, path, replacements, host=False):
                 node.value = ast.parse(f"Path({str(value)!r})" if isinstance(value, Path) else repr(value), mode="eval").body
                 counts[name] += 1
     if any(value != 1 for value in counts.values()):
-        raise ShellError("configuration_error", "setup", f"Unexpected setting assignments in {path}: {counts}")
+        raise ShellError("configuration_error", "setup", f"Required settings must each have exactly one top-level assignment in {path}: {counts}")
     if host:
         targets = {
             "quarc.run": "deploy", "runner_module.run": "artiq",
@@ -76,7 +131,7 @@ def adapted_tree(source, path, replacements, host=False):
                     return node
                 if name == "input" and (len(node.args) != 1 or not isinstance(node.args[0], ast.Constant)
                                         or node.args[0].value != "Accept calibration bundle? (y/n) "):
-                    raise ShellError("configuration_error", "setup", "Unexpected launcher input prompt.")
+                    raise ShellError("configuration_error", "setup", "Unexpected calibration acceptance prompt in the sequence file.")
                 calls[name] += 1
                 if name == "runner_module.run":
                     node.args.insert(0, ast.Name(id="runner_module", ctx=ast.Load()))
@@ -87,7 +142,7 @@ def adapted_tree(source, path, replacements, host=False):
 
         tree = Calls().visit(tree)
         if any(value != 1 for value in calls.values()):
-            raise ShellError("configuration_error", "setup", f"Unexpected launcher call sites: {calls}")
+            raise ShellError("configuration_error", "setup", f"Required sequence execution calls must each occur exactly once: {calls}")
     return ast.fix_missing_locations(tree)
 
 

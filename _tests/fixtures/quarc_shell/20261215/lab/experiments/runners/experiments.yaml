@@ -1,0 +1,73 @@
+# Experiment registry — friendly name -> what ARTIQScheduler needs to run it.
+#
+# This lets a host-side runner submit by name (sched.run("tof")) instead of
+# hardcoding the ARTIQ file path + class name + params yaml. To add an
+# experiment: drop the EnvExperiment in the ARTIQ repository and add a block
+# here. Nothing else changes.
+#
+# Fields per entry:
+#   file:   path INSIDE the ARTIQ --repository (the lab rename: experiments/ -> scripts/)
+#   class:  the EnvExperiment subclass to submit
+#   params: repo-root-relative yaml whose values are pushed to dataset_db before
+#           submit, or null for experiments that take no dataset params.
+#
+# Only the entries below are registered for now. A pure ARTIQ experiment with no
+# host-side work is submitted straight from the dashboard GUI and never needs an
+# entry here.
+#
+# `tof` is the full host-orchestrated time-of-flight sequence (params pushed
+# from tof_sequence.yaml). The `utilities/*` entries are single-purpose helpers
+# that push static hardware values (a DAC voltage, a TTL/DDS state, MOT on/off);
+# their values come through `arguments` at submit time, so params is null. They
+# set independent hardware and can run in any order without colliding.
+
+tof:
+  file: scripts/tof_sequence.py
+  class: TOFSequence
+  params: experiments/tof/tof_sequence.yaml
+
+tof_tweezer:
+  file: scripts/tof_tweezer_sequence.py
+  class: TOFTweezerSequence
+  params: experiments/tof_tweezer/tof_tweezer_sequence.yaml
+
+prepare:
+  file: scripts/prepare_sequence.py
+  class: PrepareSequence
+  params: experiments/prepare/prepare_sequence.yaml
+
+init_all:
+  file: utilities/init_all.py
+  class: INIT_ALL
+  params: null
+
+dac:
+  file: utilities/dac.py
+  class: DAC
+  params: null
+
+dds_switch:
+  file: utilities/dds_switch.py
+  class: DDS_SWITCH
+  params: null
+
+mot:
+  file: utilities/mot.py
+  class: MOT
+  params: null
+
+mot_pulse:
+  file: utilities/mot_pulse.py
+  class: MOT_PULSE
+  params: null
+
+ttl:
+  file: utilities/ttl.py
+  class: TTL
+  params: null
+
+
+optical_pumping:
+  file: scripts/optical_pumping.py
+  class: OpticalPumpingSequence      # the class name inside optical_pumping.py
+  params: experiments/tof_tweezer/optical_pumping.yaml

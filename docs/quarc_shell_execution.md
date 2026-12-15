@@ -74,7 +74,16 @@ Lab experiments/runners/artiq_submit.py
 082e55b1b111c3ac54a6e84e17c04c25c2581a13e390c382291bcca6cdbda437
 ```
 
-Initially, reject changes to these six files until the bridge has been reviewed against the new version. Record hashes of other imported experiment/configuration sources and repository modifications as provenance. Changes to them can affect hardware behavior even if the launch bridge remains compatible. Source-specific checks are documented compatibility constraints, not a claim that the entire environment is reproducible from six hashes.
+The original implementation rejected any byte change to these six files. As of
+15 December, compare their normalized Python instructions with reviewed source
+profiles instead: ignore comments/formatting and only assignment defaults that
+the shell replaces before execution. Keep assignment/call structure checks and
+reject other instruction changes or mixed profiles. Exact observed SHA256
+values remain in reports. See the runner guide for the permitted assignments.
+Record hashes of other imported experiment/configuration sources and repository
+modifications as provenance. Changes to them can affect hardware behavior even
+if the bridge remains compatible. These checks do not establish reproducibility
+of the entire environment from six source files.
 
 Import/check required host dependencies using the selected Python executable. Record installed distribution versions rather than inferring them from `pyproject.toml`: that file currently declares a Quarc version constraint alongside a local wheel source with a different version string. Missing imports are setup errors; compatibility of the installed packages with generated Quarc code is ultimately checked during build/deployment. Camera drivers loaded inside Observe may not be fully checkable with host imports and must not be reported as verified merely because paths exist.
 

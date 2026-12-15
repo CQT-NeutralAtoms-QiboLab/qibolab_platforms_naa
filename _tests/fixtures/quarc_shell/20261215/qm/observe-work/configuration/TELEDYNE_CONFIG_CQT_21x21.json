@@ -1,0 +1,12 @@
+{
+    "software_trigger": false,
+    "camera_index": 0,
+    "readout_port": 0,
+    "speed_index": 0,
+    "gain_index": 1,
+    "exposure_us": 50000.0,
+    "roi_offset_x": 824,
+    "roi_offset_y": 448,
+    "roi_cols": 384,
+    "roi_rows": 384
+}

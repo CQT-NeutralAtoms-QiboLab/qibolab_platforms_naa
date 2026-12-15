@@ -1,5 +1,25 @@
 # Quarc shell validation and lab acceptance
 
+## December 15 update
+
+The permanent shell test suite now contains 88 passing tests, including the
+reviewed QM `a4aa152` and lab `f50126e` snapshot on their respective `cqt-dev`
+branches. Tests cover rearrangement, calibration acceptance/rejection, failed
+ARTIQ submission, refusal of mixed or changed sources, the current 210-site
+target and two-image-per-shot settings. Source fixtures are under
+`_tests/fixtures/quarc_shell/20261215/` with their provenance and limitations.
+These results use simulated instruments/training and do not establish actual
+QUA compilation, classifier compatibility or hardware execution. Earlier
+validation details below describe the original November baseline.
+
+Source-edit tests accept comments, formatting and replaced defaults while
+retaining exact observed hashes. They reject missing controls, extra deployment
+calls, changed instructions/algorithms and mixed snapshots. A current-source
+workflow test executes each operation with accepted formatting/default changes
+and confirms that the requested mode wins over the file's default.
+All 11 reviewed structure fingerprints were also verified with Python 3.13.11,
+3.14.8 and 3.15.0. These cross-version checks parse source only.
+
 Validation date: 24 November 2026. Branch: `eo-quarc_shell`.
 
 **Offline validation is complete for the checks described here. Lab acceptance

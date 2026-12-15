@@ -165,7 +165,7 @@ class AdapterTests(unittest.TestCase):
 
     def test_real_worker_reservation_and_early_failure_handshake(self):
         source = Path(adapter.__file__).resolve().parent
-        for name in ("runner.py", "_bridge.py", "_experiment.py"):
+        for name in ("runner.py", "_bridge.py", "_experiment.py", "_source_fingerprints.py"):
             shutil.copyfile(source / name, self.package / name)
         result = self.invoke()
         self.assertEqual(result["status"], "failed", result)

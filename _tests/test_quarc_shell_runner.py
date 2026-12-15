@@ -126,6 +126,15 @@ class FileTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
+    def test_invalid_source_reports_setup_error_without_execution(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "host.py"
+            path.write_text("def broken(:\n")
+            with patch("quarc_shell._bridge.SUPPORTED", {("qm", "host.py"): "unmatched"}):
+                with self.assertRaisesRegex(ShellError, "Cannot parse experiment source") as error:
+                    check_sources(Path(folder), Path(folder))
+            self.assertEqual(error.exception.stage, "setup")
+
     def test_scoped_adaptation_and_changed_structure(self):
         source = '''from pathlib import Path
 CQT_NAA_ROOT = Path("/old")
