@@ -1,115 +1,105 @@
 # qibolab_platforms_naa
 
-Qibolab platform(s) for the **neutral-atom (NAA)** quantum computer, driven by a
-Quantum Machines **OPX1000 (LF-FEM)**.
+Software for connecting the Qibo/Qibolab stack to the neutral-atom array (NAA)
+controlled with Quantum Machines hardware.
 
-Follows the qiboteam platform-repo convention (cf. `qibolab_platforms_nqch`): this
-repository is a directory of platform folders, each discoverable by name.
+The active development path is the **Qibo-shell**: an operation-level interface
+to the lab's existing Quarc/Observe/ARTIQ workflow. It requests rearrangement or
+classifier calibration and returns the outcome, diagnostics and output locations.
+Quarc continues to orchestrate the experiment and hardware timing.
 
-```
-qibolab_platforms_naa/          <- point QIBOLAB_PLATFORMS at THIS directory
-|- naa/                         <- platform name -> create_platform("naa")
-|  |- platform.py               <- create() -> Platform.load(...)
-|  |- parameters.json           <- settings / configs (tones, triggers, acquisition) / pulses
-|- operations/
-|  |- platform_operations.py    <- platform/config bridge + rearrange_atoms()
-|  |- qm_sorting/               <- row-by-row QUA sorting engine and macros
-|- _tests/
-|  |- test_platforms.py         <- "does it load" smoke test
-|  |- test_naa_platform.py      <- structure + end-to-end chirp+sweep tests
-|  |- test_superset_config.py   <- merged platform/sorting config checks
-|  |- test_superset_controller.py <- non-destructive controller config checks
-|- README.md
-```
+## Two development approaches
 
-## What this platform is
+| Approach | Code | Status |
+| --- | --- | --- |
+| **Qibo-shell** | `quarc_shell/` and `examples/` | Active. Delegates to the existing QM/lab experiment workflow. Development branch: `eo-quarc_shell`. |
+| **Direct NAA platform** | `naa/` and `operations/` | Earlier approach, currently parked. Describes hardware channels and runs QUA sorting through the modified Qibolab QM driver. |
 
-The `naa` platform describes and drives the AOD tweezer array on the OPX1000:
+The shell does not load `create_platform("naa")`. The earlier platform requires the
+[`cqt-naa-qibolab` fork](https://github.com/CQT-NeutralAtoms-QiboLab/cqt-naa-qibolab/tree/develop).
 
-- **AOD tweezer tones** — each column/row tone is a `ToneChannel` (single-input;
-  its NCO frequency lives in the tone's `ToneConfig` and sets the AOD
-  deflection/position). Tones sharing an AOD share one physical output port but
-  have distinct frequencies; each is assigned its own QM real-time core.
-- **TTL triggers** — `DigitalChannel`s on dedicated digital ports.
-- **Readout** — `AcquisitionChannel`s that probe a column tone.
-
-`create()` returns a full `Platform` (via `Platform.load`), matching the other
-qiboteam hardware platforms. It builds the QUA config and is wired to execute on
-the OPX1000 — chirped pulses, frequency sweeps, TTL triggers, and acquisition.
-
-**Layer 2 (site -> qubit) is deferred:** `qubits={}`. There is no qubit model yet
-— tones simply move atoms, and pulses are addressed directly by channel id.
-
-**Current hardware-facing scale:** the platform declares 14 column tones and 14
-logical row tones on one LF-FEM at 1 GS/s. `row_selector_01` has its own `row_AOD`
-core. `row_selector_02` through `row_selector_14` share cores pairwise with the
-matching column selectors; each pair is used in mutually exclusive sorting phases.
-The complete platform therefore still uses 15 distinct real-time cores.
-
-The sorting engine currently models a **20×20 lattice**. With 14 available column
-tweezers, its default target is the centered **14×14** region of that lattice. The
-lattice dimensions, row-frequency schedule, target construction, chirp timing, and
-other experiment specifications live in `operations/qm_sorting/configuration.py`;
-the physical FEM, port, core, and channel placement comes from the platform and is
-synchronized into the sorting configuration before a rearrangement run.
-
-## Execution model
-
-Platform creation builds a persistent Quantum Machines **superset config**: the
-hardware layout generated from `naa/platform.py` and `parameters.json`, merged with
-the operations, pulses, waveforms, and integration weights required by the sorting
-engine. This allows both supported execution paths to use the same layout and QM
-connection:
-
-1. `platform.execute(...)` compiles ordinary Qibolab `PulseSequence` objects for
-   direct pulse control, chirps, sweeps, TTL signals, and acquisition.
-2. `rearrange_atoms(platform)` builds the selected QUA sorting program and submits it
-   directly through the platform's `QmController.execute_raw_qua(...)` seam. Both the
-   row-by-row 07 sorter and BTC 08 sorter implement the same platform contract;
-   `_BUILDER_FILE` in `operations/platform_operations.py` is the only selector.
-
-In short:
+## How the shell works
 
 ```text
-create_platform("naa")
-  -> load channels and parameters
-  -> build the persistent QM superset config
-  -> platform.connect()
-  -> platform.execute(...) and/or rearrange_atoms(platform)
-  -> fetch QM result streams and reconstruct the final occupation
+Example script → Adapter → Separate runner → QM sequence file
+                                              ↓
+                                    Quarc / Observe + ARTIQ
+                                              ↓
+                                           Hardware
+
+Result and logs ← Adapter validates outputs ← Runner
 ```
 
-The default rearrangement path is still a prototype in one important respect: it
-uses a seeded, synthetic initial occupation matrix unless the caller passes
-`atom_initial_occupation`. Occupation will ultimately come from imaging. Legacy
-analog occupation detection and raw-ADC diagnostics remain available in the sorting
-code for compatibility but are disabled by default and are not used by sorting.
+The adapter supervises the run; a separate runner process isolates experiment
+Python state and uses the QM/Observe environment. ARTIQ must already be running.
+Execution and scientific outputs remain on the lab PC.
 
-## Dependency
+## Repository layout
 
-This platform requires the **`cqt-naa-qibolab` fork** (branch `develop`),
-which provides the `ToneChannel` / `ToneConfig` core types and the LF-FEM
-tone/digital/acquisition support in the Quantum Machines driver. These are not yet
-in upstream `qibolab`, so the platform will not load against a stock `qibolab`
-install.
+```text
+quarc_shell/    Adapter, runner, request validation and experiment integration
+examples/      Command-line entry point for rearrangement and calibration
+lab_reports/   Per-run logs and reports that can be shared through GitHub
+docs/          Setup, execution, compatibility and validation guides
+_tests/        Offline tests and reviewed experiment-source fixtures
+naa/           Earlier Qibolab platform definition and parameters
+operations/    Earlier platform operations and QUA sorting engines
+```
 
-Install that fork with the **`qm` extra** (it pulls in the `qm-qua` SDK the driver
-needs — `qm-qua` is an optional dependency), e.g. `poetry install --extras qm`.
+## Getting started
 
-## Usage
+Follow the [lab run instructions](docs/quarc_shell_lab_retest.md) for setup and
+both operations, or the [operator PDF](docs/Shell_Run_Instructions_15Dec.pdf),
+which also includes settings-file creation.
+
+Required experiment repositories, both on
+`cqt-dev`: [QM/Observe](https://github.com/qm-customer-success/customer-cqt-wilkowski/tree/cqt-dev)
+and [lab/ARTIQ](https://github.com/cqt-naa/cqt-naa/tree/cqt-dev).
+
+From this checkout, with the lab setup ready and `lab-settings.json` identifying
+the QM Python executable and repository paths, a **real hardware run** is:
 
 ```bash
-export QIBOLAB_PLATFORMS=/path/to/qibolab_platforms_naa
+python examples/run_rearrangement.py --settings lab-settings.json --mode rearrangement --shots 2
 ```
 
-```python
-from qibolab import create_platform
+For calibration use `--mode calibration` and explicitly choose
+`--accept-calibration` or `--reject-calibration`. The command selects the mode;
+no sequence-file edits are needed.
 
-platform = create_platform("naa")   # loads a fully-wired Platform
-```
+Each invocation writes `lab_reports/<run_id>/execution.log` and `report.json`.
+Images, occupation arrays and classifier bundles stay at the lab-local paths
+recorded in the result. See the [report guide](lab_reports/README.md).
 
-## Tests
+## Developer references
+
+- [Adapter and Python API](docs/quarc_shell_adapter.md): calling the shell and interpreting results.
+- [Request/result contract](docs/quarc_shell_contract.md): supported inputs and returned information.
+- [Runner and compatibility](docs/quarc_shell_runner.md): experiment integration, file changes and recovery.
+- [Validation and lab acceptance](docs/quarc_shell_validation.md): tested behavior, development prerequisites and outstanding hardware checks.
+
+The shell-only offline suite runs from this checkout in the development test
+environment, with the reviewed sibling reference checkouts available:
 
 ```bash
-QIBOLAB_PLATFORMS=$(pwd) pytest _tests/
+python -m unittest discover -s _tests -p 'test_quarc_shell_*.py' -v
 ```
+
+These tests simulate instruments and classifier training. See the validation
+guide for recorded results and reference-checkout requirements.
+
+## Current limitations
+
+- Qibo circuit execution and native neutral-atom gates are future work. Today
+  the shell exposes rearrangement and classifier calibration.
+- The current baseline is a 21×21 classifier grid with a 21×10 target. Supported
+  configurations and matching classifier data are checked before execution.
+- Compatibility checks tolerate comments, formatting and defaults replaced by
+  the shell. Other experiment instruction changes still require review.
+- The shell relies on the existing lab installation and services. It provides
+  local, synchronous execution, one run at a time per checkout pair.
+- The December compatibility update awaits hardware retesting; an earlier
+  version was reported to run without errors. Execution success alone does not
+  establish atom movement or target filling.
+- The parked direct platform has a known loading issue documented in the
+  validation guide. Its site-to-qubit layer also remains deferred.

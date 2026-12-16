@@ -1,0 +1,180 @@
+# Source of truth for the TOF experiment's tunable parameters.
+#
+# Field names match dataset_db keys so the push is a flat walk (yaml key ->
+# dataset_db key, identical names). dataset_push.flatten() pushes EVERY key in
+# this file (each section's items, plus any top-level scalar) — no allow-list —
+# and also writes a `_param_keys` manifest listing them; tof_sequence.prepare()
+# reads that manifest back via setattr_parameters. Adding a tunable here is all
+# it takes; no code change elsewhere.
+#
+# Note: PyYAML uses YAML 1.1 -- scientific notation MUST have an explicit sign
+# on the exponent (e.g. 321.5e+6, not 321.5e6) or it parses as a string.
+#
+# Live path: MOT-load -> PGC -> TOF wait -> imaging. PGC retunes the 3D MOT
+# cooling DDS itself (the MTS DDS is gone); it runs with a single fixed
+# (freq, asf, time) and is not scanned (see scripts/tof_sequence.py).
+
+mot_loading:
+  # MOT timing
+  mot_load: 200.0e-3      # seconds; total load window
+  mot_unload: 100.0e-3         # seconds; quiet time after a shot, before the next sequence cycle begins
+  coil_delay: 10.0e-3       # seconds; coil-on lead before MOT off
+  # 3D MOT cooling beam (urukul0_ch0) -- red-detuned loading freq (mot.py)
+  dds_3d_freq: 321.5e+6
+  dds_3d_asf: 1.0
+  dds_3d_att: 16.0
+  # 3D MOT repump (urukul0_ch1)
+  dds_3d_rp_freq: 225.0e+6
+  dds_3d_rp_asf: 0.75
+  dds_3d_rp_att: 16.0
+  # 2D MOT beam (urukul0_ch2)
+  dds_2d_freq: 320.0e+6
+  dds_2d_asf: 1.0
+  dds_2d_att: 16.0
+  # Push beam (urukul0_ch3)
+  dds_push_freq: 326.5e+6
+  dds_push_asf: 0.8
+  dds_push_att: 16.0
+
+# PGC stage — retunes the 3D MOT cooling DDS itself (the MTS DDS is gone).
+# Amplitude and detuning are independent on the new hardware, so these are two
+# fixed values, not a coupled scan axis. The stage runs but is not scanned.
+pgc:
+  # pgc_time: 100.0e-3          # seconds; PGC cooling window
+  pgc_time: 10.0e-3           # seconds; PGC cooling window
+  pgc_repump_off_lead: 2.0e-3 # seconds; 3D repump goes off this long before the 3D cooling (end of PGC); 0 = together
+  dds_pgc_3d_freq: 316.0e+6 #Hz; 3D cooling DDS retune for PGC (independent of asf)
+  dds_pgc_3d_asf: 0.8  # 0..1; lowered 3D amplitude for PGC (independent of freq)
+  dds_pgc_3d_rp_asf: 0.7  # 0..1; 3D repump amplitude during PGC (freq stays at load)
+
+imaging:
+  cam_exposure: 50.0e-3       # seconds; 3D on-time during imaging
+  cam_delay: 0.0e-3          # seconds; trigger pulse width / lead time
+  dds_3d_image_freq: 327.0e+6  # Hz; tunable imaging resonance (3D retune target)
+  dds_3d_image_asf: 0.7
+  dds_3d_image_rp_freq: 225.0e+6  # Hz; tunable imaging resonance (3D retune target)
+  dds_3d_image_rp_asf: 0.75
+
+### PGC during hold time
+tweezer:
+  tweezer_load: 1.0e-3
+  tweezer_pgc_time: 0.0e-6
+  tweezer_pgc_freq: 310.0e+6
+  tweezer_pgc_asf: 0.1
+  tweezer_pgc_rp_asf: 0.7
+  tweezer_rr_time: 80.0e-6
+  # mot_cooling_duration: 50.0e-3   # seconds; 3D cooling + repump on between images of the same array
+  mot_cooling_duration: 0.0   # seconds; 0 = no cooling between images (AOD move test: image 2 right after the chirp)
+  # mot_cooling_duration: 50.0e-3   # seconds; re-cool after each image but the last (starts 30 ms after the frame-ready pulse, after the sort)
+
+trigger:
+  wait_for_opx: True    # True = wait for the OPX to compile the QUA program before starting the first shot
+  # trigger_timeout: 30.0          # seconds; each shot waits this long for a ttl0 edge, else the run fails
+  # 600 s: shot 1 waits while the OPX still compiles the 21x21 sort program (minutes); 30 s timed out first
+  trigger_timeout: 600.0         # seconds; each shot waits this long for a ttl0 edge, else the run fails
+  post_trigger_delay: 50.0e-6    # seconds; slack after the edge before the MOT load (raise on RTIOUnderflow)
+  qm_trigger_width: 10.0e-6      # seconds; width of the ttl10 pulse that hands over to QM
+
+# Field controller steps (pid_with_op.py) — one ttl11 pulse per segment boundary.
+magnetic_ttl:
+  magnetic_field_trigger_width: 10.0e-6     # seconds; ttl11 pulse width, must be < tweezer_load
+  # pid_zero_time: 10.0e-3         # seconds; Zero segment: PID nulls the field before the MOT
+  pid_zero_time: 6.0e-3          # seconds; Zero segment: PID nulls the field before the MOT (first 6 ms of the shot)
+  pre_mot_time: 4.0e-3           # seconds; Pre-MOT gap (hold) after Zero: MOT/push shutters open at its start, MOT at its end (>= shutter_open_time)
+  pid_hold_gap: 3.5e-3           # seconds; hold gaps (before MOT, before OP, before Image)# seconds; OP segment with the offset field (placeholder)
+
+# Optical pumping block (pid_with_op.py op_block) — fired just before the last image.
+optical_pumping:
+  # Placeholder values so prepare() runs — replace with the real ones.
+  # depumping_time: 1.0e-3
+  depumping_time: 1.0e-3  # seconds; DP stage: EOM RF off (no repump sideband), OP light on -> atoms to F=3 (scan: depumping_time_scan)
+  # pre_op_time: 4.0e-3     # seconds; Pre-OP hold (field mode 1), OP shutter opens here
+  pre_op_time: 5.0e-3     # seconds; Pre-OP hold (field mode 1); OP AOM off, OP shutter opening, fully open at its end (>= shutter_open_time)
+  # optical_pumping_time: 1.0e-4     # seconds; OP + repump (field mode 2); OP total = op_rp_time + op_time = 12 ms
+  op_stage_time: 10.0e-3           # seconds; OP stage length (field mode 2), fixed
+  optical_pumping_time: 2.0e-3     # seconds; OP AOM on for the LAST this-long of the OP stage, EOM RF on (scan: optical_pumping_time_scan)
+  # blowaway_time: 11.0e-3   # seconds; push-out beam on (field mode 2) — the "Rydberg" slot (12 ms in the diagram)
+  blowaway_time: 4.0e-3    # seconds; Blow Away: push-out beam on (field mode 2), 296 -> 300 ms
+  # post_op_time: 4.0e-3    # seconds; Post-OP hold (field mode 1)
+  post_op_time: 10.0e-3   # seconds; Post-OP hold (field mode 1), 300 -> 310 ms, then the readout image (>= shutter_open_time)
+  # rf_switch_delay: 30.0e-6  # seconds; delay after the OP shutter opens before the RF switch turns off (to avoid a glitch on the OPX)
+  rf_switch_delay: 30.0e-6  # seconds; EOM RF (ttl13) goes off this long before the DP stage starts
+  # shutter_lead: 3.5e-3    # seconds; shutters are switched this early (mechanical lag) -- replaced by the two below
+  shutter_open_time: 4.0e-3    # seconds; shutter fully open this long after its command -> open commands go out this early
+  shutter_close_time: 5.0e-3   # seconds; shutter fully closed this long after its command -> close commands go out this early
+  op_shutter_ch: 13        # shutter controller channel (CH0-15 on its panel) of the OP shutter -- SET TO THE REAL ONE
+  pushout_shutter_ch: 12   # shutter controller channel of the push-out shutter -- SET TO THE REAL ONE
+  mot_shutter_ch: 14       # shutter controller channel of the 3D MOT shutter -- SET TO THE REAL ONE
+  imaging_shutter_ch: 15   # shutter controller channel of the imaging shutter -- SET TO THE REAL ONE
+  imaging_shutter_always_open: False   # True = imaging shutter forced open in every shutter command (old behaviour; diagnostic)
+  push_beam_shutter_ch: 3   # shutter controller channel of the push beam shutter -- SET TO THE REAL ONE
+  # The MOT push beam goes through the push-out shutter (pushout_shutter_ch), so that shutter also opens in the MOT.
+  dds_op_freq: 285.0e+6   # Hz; OP AOM, 270.0e+6 .. 300.0e+6
+  # dds_op_att: 30.0        # dB; OP AOM attenuation
+  dds_op_asf: 0.8         # 0..1; OP AOM amplitude, full scale
+  dds_op_att: 16.0        # dB; ~ -6 dBm if Urukul full scale is ~+10 dBm at 285 MHz -- check on a spectrum analyser
+# OP-block scan, ONE parameter at a time. Every non-empty list below is scanned in turn (in this order),
+# with the other three parameters held at their normal values above. Each value gets `num_shots` shots
+# (scan: section), so total shots = num_shots * (total number of values in all lists).
+# All lists empty = no scan: num_shots shots at the normal values, as before.
+# The OPX program must expect the same total number of shots (it is printed when the run starts).
+op_scan:
+  # OP only: image 1 -> OP block -> readout image. tof_list above is ignored; the code builds
+  # [op_first_image, readout] itself, with readout = op_first_image + cam_delay + cam_exposure + op_image_gap
+  # + the longest OP block of the scan, so changing the exposure or the OP times needs nothing else.
+  op_only: True
+  # op_first_image: 20.0e-3           # seconds after the end of tweezer loading
+  op_first_image: 9.0e-3            # seconds after the end of tweezer loading (load ends 221 ms -> image 1 at 230 ms)
+  # op_image_gap: 5.0e-3              # seconds between the end of image 1 and the OP block (>= shutter_lead, so the
+  op_image_gap: 0.0                 # seconds between the end of image 1 and the OP block: Pre-OP starts right after image 1 (was 5 ms; >= shutter_lead, so the
+                                    # OP shutter command does not close the imaging shutter during image 1)
+  dds_pushout_freq: 326.5e+6        # Hz; push AOM frequency during Blow Away (the MOT push keeps dds_push_freq)
+  blowaway_time_scan: []            # seconds, e.g. [1.0e-3, 2.0e-3, 5.0e-3, 10.0e-3]
+  optical_pumping_time_scan: []     # seconds, OP AOM time, each <= op_stage_time, e.g. [0.5e-3, 1.0e-3, 2.0e-3, 5.0e-3]
+  depumping_time_scan: []           # seconds, DP time, each >= 20 us (2 x ttl11 width), e.g. [0.02e-3, 0.1e-3, 0.2e-3, 0.5e-3, 1.0e-3, 2.0e-3, 5.0e-3]
+  pushout_freq_scan: []             # Hz, e.g. [320.0e+6, 323.0e+6, 326.5e+6]
+  dds_pushout_asf: 0.8              # 0..1; push AOM amplitude during Blow Away (the MOT push keeps dds_push_asf)
+  pushout_asf_scan: []              # 0..1, push AOM amplitude during Blow Away, e.g. [0.1, 0.2, 0.4, 0.6, 0.8]
+
+# Sequence monitoring — HOST-ONLY. Unlike every other section here, these keys are
+# NOT pushed to dataset_db (dataset_push.HOST_ONLY_SECTIONS skips them): they configure
+# the NI capture on the control PC, not the kernel. Active only with --sequence; the
+# kernel drives ttl15 for every shot regardless, so nothing here changes the physics.
+# `channels` are friendly names from sensors.yaml — the monitor resolves each to its
+# NI terminal and pairs them with the wired trigger line, so no wiring is restated.
+sequence_monitor:
+  channels: ["2d_mot_beam", "3d_mot_beam", "push_beam"]   # analog inputs to record this shot
+  digital: ["mot_coil"]  # DI lines to record, from sensors.yaml `sequence_digital:`.
+                         # The ttl15 shot trigger is always recorded — don't list it.
+                         # Omit this key entirely to record every wired line.
+  rate: 100000            # S/s per channel → 0.1 ms resolution (cam_exposure is 20 ms)
+  chunk_size: 1000       # samples per NI read → 100 ms per chunk
+  drain: 1.5             # s to let the last chunk + VCD write land before resuming
+
+# Scan ranges (lists pushed to dataset_db verbatim).
+scan:
+  # num_shots: 100
+  num_shots: 10   # AOD-SLM row line: 5 dy points, 20 shots each
+  # tof_list = image times of ONE loaded array, measured from end of tweezer load
+  # (absolute, increasing — not gaps). Each gap must be >= cam_delay + cam_exposure
+  # + mot_cooling_duration, else prepare() raises.
+  #tof_list: [0.0e-3,2.0e-3, 4.0e-3, 6.0e-3, 8.0e-3, 10.0e-3]   # seconds
+  # tof_list: [10.0e-3, 30.0, 60.0, 90.0, 120.0, 150.0, 180.0, 210.0, 240.0, 270.0, 300.0, 330.0, 360.0]  # seconds
+  # tof_list: [10.0e-3, 110e-3]   # seconds
+  # image 2 must come after image 1 (10 ms + 160 ms), cooling (60 ms) and the OPX classify + sort (~70 ms)
+  # tof_list: [10.0e-3, 350.0e-3]   # seconds
+  # AOD move test: image 1 ends at 170 ms, OPX reads frame 1 (~2 ms) and chirps (t0 = 1 ms) -> image 2 at 180 ms
+  # 3 images -> SORT_ROUNDS=2 (one extra sort round per shot, same 100 ms-class gaps as the old 2-image version)
+  # tof_list: [10.0e-3, 110.0e-3]  # seconds
+  # SLM round trip (ROUND_TRIP = True): SLM loaded, AOD parked, back in the SLM
+  # tof_list: [10.0e-3, 160.0e-3, 310.0e-3]  # seconds
+  # Rearrangement, 2 images -> SORT_ROUNDS=1: image 1 -> Y pass + row pass (150 ms, as one round above) -> image 2.
+  # aod_slm_transfer_test.py with ROUND_TRIP = True needs the 3-image line above back.
+  # tof_list: [10.0e-3, 110e-3, 210e-3]  # seconds  (PyYAML reads 110e-3 as text: needs the ".0")
+  # tof_list: [50.0e-3, 150.0e-3, 250.0e-3]  # seconds  (3 images = 2 sort rounds)
+  # tof_list: [10.0e-3, 110.0e-3]  # seconds  (2 images = 1 sort round)
+  # tof_list: [50.0e-3, 150.0e-3, 250.0e-3]  # seconds  (3 images = 2 sort rounds)
+  tof_list: [20.0e-3, 120.0e-3]  # seconds  (4 images = 3 sort rounds); ignored when op_only: True
+  # 4 images -> SORT_ROUNDS=3: each round re-images and fills the holes the previous round left
+  # tof_list: [10.0e-3, 160.0e-3, 310.0e-3, 460.0e-3]  # seconds
+  # tof_list: "np.linspace(2, 15, 10)*1e-3"   # seconds
